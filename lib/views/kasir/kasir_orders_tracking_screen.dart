@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:provider/provider.dart';
 import '../../core/constants/app_colors.dart';
+import '../../core/utils/currency_formatter.dart';
 import '../../models/order_model.dart';
 import '../../providers/order_provider.dart';
 
@@ -14,6 +15,51 @@ class KasirOrdersTrackingScreen extends StatefulWidget {
 
 class _KasirOrdersTrackingScreenState extends State<KasirOrdersTrackingScreen> {
   String _selectedFilter = 'Semua'; // 'Semua', 'Perlu Validasi', 'Sedang Diracik', 'Siap Ambil'
+  final Set<String> _updatingOrderIds = {};
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) {
+        context.read<OrderProvider>().refreshOrders();
+      }
+    });
+  }
+
+  Future<void> _handleStatusUpdate(
+    OrderProvider orderProvider,
+    OrderModel order,
+    String newStatus,
+    String successMessage,
+    Color snackColor,
+  ) async {
+    if (_updatingOrderIds.contains(order.id)) return;
+    setState(() => _updatingOrderIds.add(order.id));
+    try {
+      final ok = await orderProvider.updateStatus(order.id, newStatus);
+      if (!mounted) return;
+      if (ok) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(successMessage),
+            backgroundColor: snackColor,
+          ),
+        );
+      } else {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Gagal memperbarui status pesanan. Coba lagi.'),
+            backgroundColor: AppColors.berryRed,
+          ),
+        );
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _updatingOrderIds.remove(order.id));
+      }
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -40,6 +86,13 @@ class _KasirOrdersTrackingScreenState extends State<KasirOrdersTrackingScreen> {
           'LIVE STATUS ANTREAN & VALIDASI',
           style: GoogleFonts.plusJakartaSans(fontWeight: FontWeight.w800, fontSize: 15),
         ),
+        actions: [
+          IconButton(
+            tooltip: 'Muat ulang antrean',
+            icon: const Icon(Icons.refresh_rounded),
+            onPressed: () => orderProvider.refreshOrders(),
+          ),
+        ],
       ),
       body: Column(
         children: [
@@ -75,34 +128,47 @@ class _KasirOrdersTrackingScreenState extends State<KasirOrdersTrackingScreen> {
 
           // Orders List
           Expanded(
-            child: displayedOrders.isEmpty
-                ? Center(
-                    child: Column(
-                      mainAxisAlignment: MainAxisAlignment.center,
+            child: RefreshIndicator(
+              color: AppColors.roastedCoffee,
+              onRefresh: () => orderProvider.refreshOrders(),
+              child: displayedOrders.isEmpty
+                  ? ListView(
+                      physics: const AlwaysScrollableScrollPhysics(),
                       children: [
-                        const Icon(Icons.check_circle_outline, size: 54, color: AppColors.matchaGreen),
-                        const SizedBox(height: 12),
-                        Text(
-                          'Tidak Ada Antrean Berjalan',
-                          style: GoogleFonts.plusJakartaSans(
-                            fontSize: 16,
-                            fontWeight: FontWeight.w700,
-                            color: AppColors.textSecondary,
+                        SizedBox(
+                          height: MediaQuery.of(context).size.height * 0.55,
+                          child: Center(
+                            child: Column(
+                              mainAxisAlignment: MainAxisAlignment.center,
+                              children: [
+                                const Icon(Icons.check_circle_outline, size: 54, color: AppColors.matchaGreen),
+                                const SizedBox(height: 12),
+                                Text(
+                                  'Tidak Ada Antrean Berjalan',
+                                  style: GoogleFonts.plusJakartaSans(
+                                    fontSize: 16,
+                                    fontWeight: FontWeight.w700,
+                                    color: AppColors.textSecondary,
+                                  ),
+                                ),
+                                const SizedBox(height: 4),
+                                Text(
+                                  'Semua pesanan pelanggan sudah selesai.',
+                                  style: GoogleFonts.plusJakartaSans(fontSize: 12, color: AppColors.textMuted),
+                                ),
+                              ],
+                            ),
                           ),
                         ),
-                        const SizedBox(height: 4),
-                        Text(
-                          'Semua pesanan pelanggan sudah selesai.',
-                          style: GoogleFonts.plusJakartaSans(fontSize: 12, color: AppColors.textMuted),
-                        ),
                       ],
-                    ),
-                  )
-                : ListView.builder(
-                    padding: const EdgeInsets.all(16),
-                    itemCount: displayedOrders.length,
-                    itemBuilder: (context, index) {
-                      final order = displayedOrders[index];
+                    )
+                  : ListView.builder(
+                      physics: const AlwaysScrollableScrollPhysics(),
+                      padding: const EdgeInsets.all(16),
+                      itemCount: displayedOrders.length,
+                      itemBuilder: (context, index) {
+                        final order = displayedOrders[index];
+                        final isUpdating = _updatingOrderIds.contains(order.id);
 
                       Color statusColor;
                       String statusText;
@@ -161,20 +227,27 @@ class _KasirOrdersTrackingScreenState extends State<KasirOrdersTrackingScreen> {
                             Row(
                               mainAxisAlignment: MainAxisAlignment.spaceBetween,
                               children: [
-                                Row(
-                                  children: [
-                                    Icon(statusIcon, color: statusColor, size: 18),
-                                    const SizedBox(width: 6),
-                                    Text(
-                                      statusText,
-                                      style: GoogleFonts.plusJakartaSans(
-                                        fontSize: 12,
-                                        fontWeight: FontWeight.w800,
-                                        color: statusColor,
+                                Expanded(
+                                  child: Row(
+                                    children: [
+                                      Icon(statusIcon, color: statusColor, size: 18),
+                                      const SizedBox(width: 6),
+                                      Expanded(
+                                        child: Text(
+                                          statusText,
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: GoogleFonts.plusJakartaSans(
+                                            fontSize: 12,
+                                            fontWeight: FontWeight.w800,
+                                            color: statusColor,
+                                          ),
+                                        ),
                                       ),
-                                    ),
-                                  ],
+                                    ],
+                                  ),
                                 ),
+                                const SizedBox(width: 8),
                                 Container(
                                   padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
                                   decoration: BoxDecoration(
@@ -218,10 +291,13 @@ class _KasirOrdersTrackingScreenState extends State<KasirOrdersTrackingScreen> {
                                           color: AppColors.espressoDark,
                                         ),
                                       ),
-                                      Row(
+                                      Wrap(
+                                        crossAxisAlignment: WrapCrossAlignment.center,
+                                        spacing: 4,
+                                        runSpacing: 4,
                                         children: [
                                           Text(
-                                            '#${order.invoiceNumber} • ',
+                                            '#${order.invoiceNumber} •',
                                             style: GoogleFonts.plusJakartaSans(
                                               fontSize: 11,
                                               color: AppColors.textMuted,
@@ -255,7 +331,7 @@ class _KasirOrdersTrackingScreenState extends State<KasirOrdersTrackingScreen> {
                                   ),
                                 ),
                                 Text(
-                                  'Rp ${order.totalAmount.toInt()}',
+                                  CurrencyFormatter.format(order.totalAmount),
                                   style: GoogleFonts.plusJakartaSans(
                                     fontSize: 15,
                                     fontWeight: FontWeight.w900,
@@ -317,17 +393,15 @@ class _KasirOrdersTrackingScreenState extends State<KasirOrdersTrackingScreen> {
                                             borderRadius: BorderRadius.circular(12),
                                           ),
                                         ),
-                                        onPressed: () async {
-                                          await orderProvider.updateStatus(order.id, 'pending');
-                                          if (context.mounted) {
-                                            ScaffoldMessenger.of(context).showSnackBar(
-                                              SnackBar(
-                                                content: Text('Pesanan Kak ${order.customerName ?? "Pelanggan"} divalidasi & masuk ke Dapur!'),
-                                                backgroundColor: AppColors.matchaGreen,
-                                              ),
-                                            );
-                                          }
-                                        },
+                                        onPressed: isUpdating
+                                            ? null
+                                            : () => _handleStatusUpdate(
+                                                  orderProvider,
+                                                  order,
+                                                  'pending',
+                                                  'Pesanan Kak ${order.customerName ?? "Pelanggan"} divalidasi & masuk ke Dapur!',
+                                                  AppColors.matchaGreen,
+                                                ),
                                         icon: const Icon(Icons.check_circle_rounded, size: 18),
                                         label: Text(
                                           'Terima & Masuk Dapur',
@@ -352,17 +426,15 @@ class _KasirOrdersTrackingScreenState extends State<KasirOrdersTrackingScreen> {
                                             borderRadius: BorderRadius.circular(12),
                                           ),
                                         ),
-                                        onPressed: () async {
-                                          await orderProvider.updateStatus(order.id, 'dibatalkan');
-                                          if (context.mounted) {
-                                            ScaffoldMessenger.of(context).showSnackBar(
-                                              const SnackBar(
-                                                content: Text('Pesanan telah dibatalkan.'),
-                                                backgroundColor: AppColors.berryRed,
-                                              ),
-                                            );
-                                          }
-                                        },
+                                        onPressed: isUpdating
+                                            ? null
+                                            : () => _handleStatusUpdate(
+                                                  orderProvider,
+                                                  order,
+                                                  'dibatalkan',
+                                                  'Pesanan telah dibatalkan.',
+                                                  AppColors.berryRed,
+                                                ),
                                         child: Text(
                                           'Tolak',
                                           style: GoogleFonts.plusJakartaSans(
@@ -392,29 +464,27 @@ class _KasirOrdersTrackingScreenState extends State<KasirOrdersTrackingScreen> {
                                       borderRadius: BorderRadius.circular(14),
                                     ),
                                   ),
-                                  onPressed: () async {
-                                    if (order.isDelivery) {
-                                      await orderProvider.updateStatus(order.id, 'dikirim');
-                                      if (context.mounted) {
-                                        ScaffoldMessenger.of(context).showSnackBar(
-                                          SnackBar(
-                                            content: Text('Pesanan Kak ${order.customerName ?? "Pelanggan"} sedang diantar kurir!'),
-                                            backgroundColor: AppColors.coldBrewBlue,
-                                          ),
-                                        );
-                                      }
-                                    } else {
-                                      await orderProvider.updateStatus(order.id, 'selesai');
-                                      if (context.mounted) {
-                                        ScaffoldMessenger.of(context).showSnackBar(
-                                          SnackBar(
-                                            content: Text('Pesanan Kak ${order.customerName ?? "Pelanggan"} selesai & diserahkan!'),
-                                            backgroundColor: AppColors.matchaGreen,
-                                          ),
-                                        );
-                                      }
-                                    }
-                                  },
+                                  onPressed: isUpdating
+                                      ? null
+                                      : () {
+                                          if (order.isDelivery) {
+                                            _handleStatusUpdate(
+                                              orderProvider,
+                                              order,
+                                              'dikirim',
+                                              'Pesanan Kak ${order.customerName ?? "Pelanggan"} sedang diantar kurir!',
+                                              AppColors.coldBrewBlue,
+                                            );
+                                          } else {
+                                            _handleStatusUpdate(
+                                              orderProvider,
+                                              order,
+                                              'selesai',
+                                              'Pesanan Kak ${order.customerName ?? "Pelanggan"} selesai & diserahkan!',
+                                              AppColors.matchaGreen,
+                                            );
+                                          }
+                                        },
                                   icon: Icon(order.isDelivery ? Icons.delivery_dining : Icons.check_circle_outline, size: 20),
                                   label: Text(
                                     order.isDelivery ? 'Mulai Antar (Ke Kurir)' : 'Pesanan Selesai (Diserahkan)',
@@ -442,17 +512,15 @@ class _KasirOrdersTrackingScreenState extends State<KasirOrdersTrackingScreen> {
                                       borderRadius: BorderRadius.circular(14),
                                     ),
                                   ),
-                                  onPressed: () async {
-                                    await orderProvider.updateStatus(order.id, 'selesai');
-                                    if (context.mounted) {
-                                      ScaffoldMessenger.of(context).showSnackBar(
-                                        SnackBar(
-                                          content: Text('Pesanan Kak ${order.customerName ?? "Pelanggan"} berhasil sampai ke pelanggan!'),
-                                          backgroundColor: AppColors.matchaGreen,
-                                        ),
-                                      );
-                                    }
-                                  },
+                                  onPressed: isUpdating
+                                      ? null
+                                      : () => _handleStatusUpdate(
+                                            orderProvider,
+                                            order,
+                                            'selesai',
+                                            'Pesanan Kak ${order.customerName ?? "Pelanggan"} berhasil sampai ke pelanggan!',
+                                            AppColors.matchaGreen,
+                                          ),
                                   icon: const Icon(Icons.done_all_rounded, size: 20),
                                   label: Text(
                                     'Konfirmasi Pesanan Sampai (Selesai)',
@@ -469,6 +537,7 @@ class _KasirOrdersTrackingScreenState extends State<KasirOrdersTrackingScreen> {
                       );
                     },
                   ),
+            ),
           ),
         ],
       ),
