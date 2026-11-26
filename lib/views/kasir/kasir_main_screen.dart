@@ -10,10 +10,14 @@ import '../../providers/menu_provider.dart';
 import '../../providers/order_provider.dart';
 import '../admin/admin_main_screen.dart';
 import '../admin/tabs/admin_settings_tab.dart';
-import '../auth/login_screen.dart';
+import '../admin/widgets/admin_header.dart';
 import 'cart_checkout_screen.dart';
+import 'kasir_barcode_scanner_screen.dart';
 import 'kasir_orders_tracking_screen.dart';
+import 'kasir_report_screen.dart';
 import 'widgets/item_modifier_sheet.dart';
+import 'widgets/kasir_home_view.dart';
+import 'widgets/kasir_profile_menu_sheet.dart';
 
 class KasirMainScreen extends StatefulWidget {
   final bool isOpenedFromAdmin;
@@ -25,8 +29,36 @@ class KasirMainScreen extends StatefulWidget {
 }
 
 class _KasirMainScreenState extends State<KasirMainScreen> {
-  int _navIndex = 1; // 0: Beranda, 1: Kasir, 2: Transaksi, 3: Laporan, 4: Produk, 5: Pengaturan
+  int _navIndex =
+      1; // 0: Beranda Kasir, 1: Kasir POS, 2: Antrean, 3: Laporan, 4: Pengaturan
   String _selectedCategoryName = 'Semua';
+
+  void _openBarcodeScanner() {
+    Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (_) => const KasirBarcodeScannerScreen(),
+      ),
+    );
+  }
+
+  void _openAntrean() {
+    Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (_) => const KasirOrdersTrackingScreen(),
+      ),
+    );
+  }
+
+  void _openKasirReport({int initialTabIndex = 0}) {
+    Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (_) => KasirReportScreen(initialTabIndex: initialTabIndex),
+      ),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -39,25 +71,26 @@ class _KasirMainScreenState extends State<KasirMainScreen> {
         .where((o) => !o.isCancelled && !o.isCompleted)
         .length;
 
-    final readyOrdersCount = orderProvider.orders
-        .where((o) => o.isReady)
-        .length;
-
     // Filter products based on selected category pill
     List<ProductModel> displayedProducts = menu.filteredProducts;
-    if (_selectedCategoryName != 'Semua') {
+    if (_selectedCategoryName != 'Semua' && menu.categories.isNotEmpty) {
       displayedProducts = displayedProducts.where((p) {
         final cat = menu.categories.firstWhere(
           (c) => c.id == p.categoryId,
-          orElse: () => menu.categories.isNotEmpty ? menu.categories.first : menu.categories.first,
+          orElse: () => menu.categories.first,
         );
-        return cat.name.toLowerCase().contains(_selectedCategoryName.toLowerCase()) ||
-            _selectedCategoryName.toLowerCase().contains(cat.name.toLowerCase());
+        return cat.name.toLowerCase().contains(
+              _selectedCategoryName.toLowerCase(),
+            ) ||
+            _selectedCategoryName.toLowerCase().contains(
+              cat.name.toLowerCase(),
+            );
       }).toList();
     }
 
     return Scaffold(
-      backgroundColor: AppColors.softSand, // Warm cafe sand/oat cream matching Image 2
+      backgroundColor:
+          AppColors.softSand, // Warm cafe sand/oat cream matching Image 2
       body: SafeArea(
         bottom: false,
         child: Stack(
@@ -65,16 +98,24 @@ class _KasirMainScreenState extends State<KasirMainScreen> {
             Column(
               children: [
                 // Top Admin Banner (If opened from Admin)
-                if (widget.isOpenedFromAdmin || (auth.currentProfile?.isAdmin == true))
+                if (widget.isOpenedFromAdmin ||
+                    (auth.currentProfile?.isAdmin == true))
                   Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 16,
+                      vertical: 8,
+                    ),
                     color: AppColors.espressoDark,
                     child: Row(
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
                         Row(
                           children: [
-                            const Icon(Icons.admin_panel_settings, color: AppColors.creamLatte, size: 18),
+                            const Icon(
+                              Icons.admin_panel_settings,
+                              color: AppColors.creamLatte,
+                              size: 18,
+                            ),
                             const SizedBox(width: 8),
                             Text(
                               'Mode POS (Admin Aktif)',
@@ -93,19 +134,28 @@ class _KasirMainScreenState extends State<KasirMainScreen> {
                             } else {
                               Navigator.pushReplacement(
                                 context,
-                                MaterialPageRoute(builder: (_) => const AdminMainScreen()),
+                                MaterialPageRoute(
+                                  builder: (_) => const AdminMainScreen(),
+                                ),
                               );
                             }
                           },
                           child: Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 10,
+                              vertical: 4,
+                            ),
                             decoration: BoxDecoration(
                               color: AppColors.activePillCream,
                               borderRadius: BorderRadius.circular(8),
                             ),
                             child: Row(
                               children: [
-                                const Icon(Icons.arrow_back, color: AppColors.espressoDark, size: 14),
+                                const Icon(
+                                  Icons.arrow_back,
+                                  color: AppColors.espressoDark,
+                                  size: 14,
+                                ),
                                 const SizedBox(width: 4),
                                 Text(
                                   'Kembali ke Admin',
@@ -123,335 +173,351 @@ class _KasirMainScreenState extends State<KasirMainScreen> {
                     ),
                   ),
 
-                // Top Search Row (Matching Image 2)
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(18, 14, 18, 12),
-                  child: Row(
-                    children: [
-                      // Search Input Field
-                      Expanded(
-                        child: Container(
-                          height: 48,
-                          decoration: BoxDecoration(
-                            color: Colors.white,
-                            borderRadius: BorderRadius.circular(16),
-                            boxShadow: [
-                              BoxShadow(
-                                color: Colors.black.withOpacity(0.04),
-                                blurRadius: 10,
-                                offset: const Offset(0, 2),
+                // Main Content: Beranda Kasir (tab 0) vs Kasir POS Katalog (tab 1)
+                if (_navIndex == 0)
+                  Expanded(
+                    child: KasirHomeView(
+                      onOpenKasirPos: () => setState(() => _navIndex = 1),
+                      onOpenBarcodeScanner: _openBarcodeScanner,
+                      onOpenAntrean: _openAntrean,
+                      onOpenLaporan: () => _openKasirReport(),
+                    ),
+                  )
+                else ...[
+                  // Top Search Row + Scan Barcode Button
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(18, 14, 18, 12),
+                    child: Row(
+                      children: [
+                        // Search Input Field
+                        Expanded(
+                          child: Container(
+                            height: 48,
+                            decoration: BoxDecoration(
+                              color: Colors.white,
+                              borderRadius: BorderRadius.circular(16),
+                              boxShadow: [
+                                BoxShadow(
+                                  color: Colors.black.withOpacity(0.04),
+                                  blurRadius: 10,
+                                  offset: const Offset(0, 2),
+                                ),
+                              ],
+                            ),
+                            child: TextField(
+                              onChanged: (val) => menu.setSearchQuery(val),
+                              style: GoogleFonts.plusJakartaSans(
+                                fontSize: 14,
+                                color: AppColors.textPrimary,
                               ),
-                            ],
-                          ),
-                          child: TextField(
-                            onChanged: (val) => menu.setSearchQuery(val),
-                            style: GoogleFonts.plusJakartaSans(fontSize: 14, color: AppColors.textPrimary),
-                            decoration: InputDecoration(
-                              hintText: 'Cari produk...',
-                              hintStyle: GoogleFonts.plusJakartaSans(
-                                fontSize: 13,
-                                color: AppColors.textMuted,
-                                fontWeight: FontWeight.w500,
+                              decoration: InputDecoration(
+                                hintText: 'Cari produk...',
+                                hintStyle: GoogleFonts.plusJakartaSans(
+                                  fontSize: 13,
+                                  color: AppColors.textMuted,
+                                  fontWeight: FontWeight.w500,
+                                ),
+                                prefixIcon: const Icon(
+                                  Icons.search_rounded,
+                                  color: AppColors.textMuted,
+                                  size: 22,
+                                ),
+                                border: InputBorder.none,
+                                contentPadding: const EdgeInsets.symmetric(
+                                  horizontal: 16,
+                                  vertical: 14,
+                                ),
                               ),
-                              prefixIcon: const Icon(Icons.search_rounded, color: AppColors.textMuted, size: 22),
-                              border: InputBorder.none,
-                              contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
                             ),
                           ),
                         ),
-                      ),
-                      const SizedBox(width: 12),
+                        const SizedBox(width: 12),
 
-                      // Dark Barcode / Scanner Button (Matching Image 2)
-                      InkWell(
-                        borderRadius: BorderRadius.circular(14),
-                        onTap: () {
-                          // Quick status / scan action
-                          Navigator.push(
-                            context,
-                            MaterialPageRoute(builder: (_) => const KasirOrdersTrackingScreen()),
-                          );
-                        },
-                        child: Container(
-                          width: 48,
-                          height: 48,
-                          decoration: BoxDecoration(
-                            color: AppColors.darkBarcodeBg, // #1E232A
+                        // Scan Barcode Button
+                        Tooltip(
+                          message: 'Scan Barcode',
+                          child: InkWell(
                             borderRadius: BorderRadius.circular(14),
-                            boxShadow: [
-                              BoxShadow(
-                                color: Colors.black.withOpacity(0.12),
-                                blurRadius: 8,
-                                offset: const Offset(0, 3),
-                              ),
-                            ],
-                          ),
-                          child: Stack(
-                            alignment: Alignment.center,
-                            children: [
-                              const Icon(
-                                Icons.format_align_justify_rounded, // Barcode/stripes look
-                                color: Colors.white,
-                                size: 22,
-                              ),
-                              if (readyOrdersCount > 0)
-                                Positioned(
-                                  top: 8,
-                                  right: 8,
-                                  child: Container(
-                                    width: 10,
-                                    height: 10,
-                                    decoration: const BoxDecoration(
-                                      color: AppColors.matchaGreen,
-                                      shape: BoxShape.circle,
-                                    ),
-                                  ),
-                                ),
-                            ],
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-
-                // Horizontal Category Chips (Matching Image 2)
-                SizedBox(
-                  height: 40,
-                  child: ListView(
-                    scrollDirection: Axis.horizontal,
-                    padding: const EdgeInsets.symmetric(horizontal: 18),
-                    children: [
-                      _buildPillChip('Semua'),
-                      _buildPillChip('Makanan'),
-                      _buildPillChip('Minuman'),
-                      _buildPillChip('Snack'),
-                      _buildPillChip('Promo'),
-                      // Dynamic categories from database if available
-                      ...menu.categories
-                          .where((c) => !['Makanan', 'Minuman', 'Snack', 'Promo'].contains(c.name))
-                          .map((c) => _buildPillChip(c.name)),
-                    ],
-                  ),
-                ),
-
-                const SizedBox(height: 12),
-
-                // 2-Column Product Grid (Matching Image 2)
-                Expanded(
-                  child: menu.isLoading
-                      ? const Center(child: CircularProgressIndicator(color: AppColors.roastedCoffee))
-                      : displayedProducts.isEmpty
-                          ? Center(
-                              child: Column(
-                                mainAxisAlignment: MainAxisAlignment.center,
-                                children: [
-                                  const Icon(Icons.search_off_rounded, size: 54, color: AppColors.textMuted),
-                                  const SizedBox(height: 12),
-                                  Text(
-                                    'Menu tidak ditemukan',
-                                    style: GoogleFonts.plusJakartaSans(
-                                      fontSize: 15,
-                                      fontWeight: FontWeight.w700,
-                                      color: AppColors.textSecondary,
-                                    ),
-                                  ),
-                                  const SizedBox(height: 4),
-                                  Text(
-                                    'Coba ubah kata kunci atau pilih kategori lain.',
-                                    style: GoogleFonts.plusJakartaSans(fontSize: 12, color: AppColors.textMuted),
+                            onTap: _openBarcodeScanner,
+                            child: Container(
+                              width: 48,
+                              height: 48,
+                              decoration: BoxDecoration(
+                                color: AppColors.darkBarcodeBg, // #1E232A
+                                borderRadius: BorderRadius.circular(14),
+                                boxShadow: [
+                                  BoxShadow(
+                                    color: Colors.black.withOpacity(0.12),
+                                    blurRadius: 8,
+                                    offset: const Offset(0, 3),
                                   ),
                                 ],
                               ),
-                            )
-                          : GridView.builder(
-                              padding: const EdgeInsets.fromLTRB(18, 4, 18, 120), // Bottom space for bottom nav
-                              gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-                                crossAxisCount: 2,
-                                crossAxisSpacing: 14,
-                                mainAxisSpacing: 16,
-                                childAspectRatio: 0.68, // Fits image, title, variant, price & stock perfectly
+                              alignment: Alignment.center,
+                              child: const Icon(
+                                Icons.qr_code_scanner_rounded,
+                                color: Colors.white,
+                                size: 22,
                               ),
-                              itemCount: displayedProducts.length,
-                              itemBuilder: (context, index) {
-                                final product = displayedProducts[index];
-                                return _buildProductCard(context, product, cart);
-                              },
                             ),
-                ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+
+                  // Horizontal Category Chips
+                  SizedBox(
+                    height: 40,
+                    child: ListView(
+                      scrollDirection: Axis.horizontal,
+                      padding: const EdgeInsets.symmetric(horizontal: 18),
+                      children: [
+                        _buildPillChip('Semua'),
+                        _buildPillChip('Makanan'),
+                        _buildPillChip('Minuman'),
+                        _buildPillChip('Snack'),
+                        _buildPillChip('Promo'),
+                        // Dynamic categories from database if available
+                        ...menu.categories
+                            .where(
+                              (c) => ![
+                                'Makanan',
+                                'Minuman',
+                                'Snack',
+                                'Promo',
+                              ].contains(c.name),
+                            )
+                            .map((c) => _buildPillChip(c.name)),
+                      ],
+                    ),
+                  ),
+
+                  const SizedBox(height: 12),
+
+                  // 2-Column Product Grid
+                  Expanded(
+                    child: menu.isLoading
+                        ? const Center(
+                            child: CircularProgressIndicator(
+                              color: AppColors.roastedCoffee,
+                            ),
+                          )
+                        : displayedProducts.isEmpty
+                        ? Center(
+                            child: Column(
+                              mainAxisAlignment: MainAxisAlignment.center,
+                              children: [
+                                const Icon(
+                                  Icons.search_off_rounded,
+                                  size: 54,
+                                  color: AppColors.textMuted,
+                                ),
+                                const SizedBox(height: 12),
+                                Text(
+                                  'Menu tidak ditemukan',
+                                  style: GoogleFonts.plusJakartaSans(
+                                    fontSize: 15,
+                                    fontWeight: FontWeight.w700,
+                                    color: AppColors.textSecondary,
+                                  ),
+                                ),
+                                const SizedBox(height: 4),
+                                Text(
+                                  'Coba ubah kata kunci atau pilih kategori lain.',
+                                  style: GoogleFonts.plusJakartaSans(
+                                    fontSize: 12,
+                                    color: AppColors.textMuted,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          )
+                        : GridView.builder(
+                            padding: EdgeInsets.fromLTRB(
+                              18,
+                              4,
+                              18,
+                              cart.items.isNotEmpty ? 180 : 120,
+                            ), // Bottom space for floating cart + bottom nav
+                            gridDelegate:
+                                const SliverGridDelegateWithFixedCrossAxisCount(
+                                  crossAxisCount: 2,
+                                  crossAxisSpacing: 14,
+                                  mainAxisSpacing: 16,
+                                  childAspectRatio:
+                                      0.68, // Fits image, title, variant, price & stock perfectly
+                                ),
+                            itemCount: displayedProducts.length,
+                            itemBuilder: (context, index) {
+                              final product = displayedProducts[index];
+                              return _buildProductCard(context, product, cart);
+                            },
+                          ),
+                  ),
+                ],
               ],
             ),
 
-            // Floating Cart Checkout Bar (Matching Screenshot)
-            if (cart.items.isNotEmpty)
-              Positioned(
-                left: 16,
-                right: 16,
-                bottom: 78, // Sits comfortably above curved bottom nav
-                child: Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-                  decoration: BoxDecoration(
-                    color: const Color(0xFF261914), // Dark coffee matching screenshot
-                    borderRadius: BorderRadius.circular(24),
-                    boxShadow: [
-                      BoxShadow(
-                        color: Colors.black.withOpacity(0.35),
-                        blurRadius: 16,
-                        offset: const Offset(0, 5),
-                      ),
-                    ],
-                  ),
-                  child: Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      Text(
-                        '${cart.totalItemsCount} Item • ${CurrencyFormatter.format(cart.totalAmount)}',
-                        style: GoogleFonts.plusJakartaSans(
-                          color: Colors.white,
-                          fontSize: 14.5,
-                          fontWeight: FontWeight.w700,
-                        ),
-                      ),
-                      InkWell(
-                        borderRadius: BorderRadius.circular(16),
-                        onTap: () {
-                          Navigator.push(
-                            context,
-                            MaterialPageRoute(builder: (_) => const CartCheckoutScreen()),
-                          );
-                        },
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-                          decoration: BoxDecoration(
-                            color: const Color(0xFFF7E6CE), // Cream latte pill matching screenshot
-                            borderRadius: BorderRadius.circular(16),
-                          ),
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Text(
-                                'Lihat Keranjang',
-                                style: GoogleFonts.plusJakartaSans(
-                                  color: AppColors.espressoDark,
-                                  fontSize: 13,
-                                  fontWeight: FontWeight.w800,
-                                ),
-                              ),
-                              const SizedBox(width: 4),
-                              const Icon(
-                                Icons.arrow_forward_rounded,
-                                size: 15,
-                                color: AppColors.espressoDark,
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-
-            // Curved White Bottom Navigation Bar (5 Items Matching Screenshot)
+            // Bottom Dock: Floating Cart Checkout Bar (with clear gap) + Curved Bottom Nav Bar
             Positioned(
               left: 0,
               right: 0,
               bottom: 0,
-              child: Container(
-                padding: const EdgeInsets.fromLTRB(10, 8, 10, 14),
-                decoration: BoxDecoration(
-                  color: Colors.white,
-                  borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
-                  boxShadow: [
-                    BoxShadow(
-                      color: Colors.black.withOpacity(0.06),
-                      blurRadius: 16,
-                      offset: const Offset(0, -3),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (cart.items.isNotEmpty)
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 16,
+                          vertical: 10,
+                        ),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFF261914),
+                          borderRadius: BorderRadius.circular(24),
+                          boxShadow: [
+                            BoxShadow(
+                              color: Colors.black.withOpacity(0.28),
+                              blurRadius: 16,
+                              offset: const Offset(0, 5),
+                            ),
+                          ],
+                        ),
+                        child: Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            Expanded(
+                              child: Text(
+                                '${cart.totalItemsCount} Item • ${CurrencyFormatter.format(cart.totalAmount)}',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: GoogleFonts.plusJakartaSans(
+                                  color: Colors.white,
+                                  fontSize: 14.5,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            InkWell(
+                              borderRadius: BorderRadius.circular(16),
+                              onTap: () {
+                                Navigator.push(
+                                  context,
+                                  MaterialPageRoute(
+                                    builder: (_) => const CartCheckoutScreen(),
+                                  ),
+                                );
+                              },
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 14,
+                                  vertical: 8,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: const Color(0xFFF7E6CE),
+                                  borderRadius: BorderRadius.circular(16),
+                                ),
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Text(
+                                      'Lihat Keranjang',
+                                      style: GoogleFonts.plusJakartaSans(
+                                        color: AppColors.espressoDark,
+                                        fontSize: 13,
+                                        fontWeight: FontWeight.w800,
+                                      ),
+                                    ),
+                                    const SizedBox(width: 4),
+                                    const Icon(
+                                      Icons.arrow_forward_rounded,
+                                      size: 15,
+                                      color: AppColors.espressoDark,
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
                     ),
-                  ],
-                ),
-                child: SafeArea(
-                  top: false,
-                  child: Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceAround,
-                    children: [
-                      _buildNavItem(
-                        icon: Icons.home_outlined,
-                        selectedIcon: Icons.home_rounded,
-                        label: 'Beranda',
-                        isSelected: _navIndex == 0,
-                        onTap: () {
-                          setState(() => _navIndex = 0);
-                          if (widget.isOpenedFromAdmin && Navigator.canPop(context)) {
-                            Navigator.pop(context);
-                          } else if (auth.currentProfile?.isAdmin == true) {
-                            Navigator.pushReplacement(
-                              context,
-                              MaterialPageRoute(builder: (_) => const AdminMainScreen(initialIndex: 0)),
-                            );
-                          } else {
-                            setState(() {
-                              _selectedCategoryName = 'Semua';
-                              _navIndex = 1;
-                            });
-                          }
-                        },
+                  Container(
+                    padding: const EdgeInsets.fromLTRB(10, 8, 10, 14),
+                    decoration: BoxDecoration(
+                      color: Colors.white,
+                      borderRadius: const BorderRadius.vertical(
+                        top: Radius.circular(24),
                       ),
-                      _buildNavItem(
-                        icon: Icons.point_of_sale_outlined,
-                        selectedIcon: Icons.point_of_sale_rounded,
-                        label: 'Kasir',
-                        isSelected: _navIndex == 1,
-                        onTap: () => setState(() => _navIndex = 1),
+                      boxShadow: [
+                        BoxShadow(
+                          color: Colors.black.withOpacity(0.06),
+                          blurRadius: 16,
+                          offset: const Offset(0, -3),
+                        ),
+                      ],
+                    ),
+                    child: SafeArea(
+                      top: false,
+                      child: Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceAround,
+                        children: [
+                          _buildNavItem(
+                            icon: Icons.home_outlined,
+                            selectedIcon: Icons.home_rounded,
+                            label: 'Beranda',
+                            isSelected: _navIndex == 0,
+                            onTap: () => setState(() => _navIndex = 0),
+                          ),
+                          _buildNavItem(
+                            icon: Icons.point_of_sale_outlined,
+                            selectedIcon: Icons.point_of_sale_rounded,
+                            label: 'Kasir',
+                            isSelected: _navIndex == 1,
+                            onTap: () => setState(() => _navIndex = 1),
+                          ),
+                          _buildNavItem(
+                            icon: Icons.receipt_long_outlined,
+                            selectedIcon: Icons.receipt_long_rounded,
+                            label: 'Antrean',
+                            isSelected: _navIndex == 2,
+                            badgeCount: activeOrdersCount,
+                            onTap: _openAntrean,
+                          ),
+                          _buildNavItem(
+                            icon: Icons.bar_chart_rounded,
+                            selectedIcon: Icons.bar_chart_rounded,
+                            label: 'Laporan',
+                            isSelected: _navIndex == 3,
+                            onTap: () => _openKasirReport(),
+                          ),
+                          _buildNavItem(
+                            icon: Icons.settings_outlined,
+                            selectedIcon: Icons.settings_rounded,
+                            label: 'Pengaturan',
+                            isSelected: _navIndex == 4,
+                            onTap: () {
+                              if (auth.currentProfile?.isAdmin == true) {
+                                Navigator.push(
+                                  context,
+                                  MaterialPageRoute(
+                                    builder: (_) => const AdminSettingsTab(),
+                                  ),
+                                );
+                              } else {
+                                showKasirProfileMenuSheet(context, auth: auth);
+                              }
+                            },
+                          ),
+                        ],
                       ),
-                      _buildNavItem(
-                        icon: Icons.receipt_long_outlined,
-                        selectedIcon: Icons.receipt_long_rounded,
-                        label: 'Antrean',
-                        isSelected: _navIndex == 2,
-                        badgeCount: activeOrdersCount,
-                        onTap: () {
-                          Navigator.push(
-                            context,
-                            MaterialPageRoute(builder: (_) => const KasirOrdersTrackingScreen()),
-                          );
-                        },
-                      ),
-                      _buildNavItem(
-                        icon: Icons.bar_chart_rounded,
-                        selectedIcon: Icons.bar_chart_rounded,
-                        label: 'Laporan',
-                        isSelected: _navIndex == 3,
-                        onTap: () {
-                          if (auth.currentProfile?.isAdmin == true) {
-                            Navigator.push(
-                              context,
-                              MaterialPageRoute(builder: (_) => const AdminMainScreen(initialIndex: 4)),
-                            );
-                          } else {
-                            _showKasirShiftReportModal(context);
-                          }
-                        },
-                      ),
-                      _buildNavItem(
-                        icon: Icons.settings_outlined,
-                        selectedIcon: Icons.settings_rounded,
-                        label: 'Pengaturan',
-                        isSelected: _navIndex == 4,
-                        onTap: () {
-                          if (auth.currentProfile?.isAdmin == true) {
-                            Navigator.push(
-                              context,
-                              MaterialPageRoute(builder: (_) => const AdminSettingsTab()),
-                            );
-                          } else {
-                            _showUserLogoutSheet(context, auth);
-                          }
-                        },
-                      ),
-                    ],
+                    ),
                   ),
-                ),
+                ],
               ),
             ),
           ],
@@ -462,7 +528,8 @@ class _KasirMainScreenState extends State<KasirMainScreen> {
 
   // Horizontal Category Pill Item (Matching Image 2)
   Widget _buildPillChip(String label) {
-    final isSelected = _selectedCategoryName.toLowerCase() == label.toLowerCase();
+    final isSelected =
+        _selectedCategoryName.toLowerCase() == label.toLowerCase();
     return Padding(
       padding: const EdgeInsets.only(right: 8),
       child: InkWell(
@@ -475,10 +542,14 @@ class _KasirMainScreenState extends State<KasirMainScreen> {
         child: Container(
           padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 8),
           decoration: BoxDecoration(
-            color: isSelected ? AppColors.activePillCream : Colors.white, // Active cream, Inactive white
+            color: isSelected
+                ? AppColors.activePillCream
+                : Colors.white, // Active cream, Inactive white
             borderRadius: BorderRadius.circular(20),
             border: Border.all(
-              color: isSelected ? AppColors.activePillCream : const Color(0xFFE5E7EB),
+              color: isSelected
+                  ? AppColors.activePillCream
+                  : const Color(0xFFE5E7EB),
               width: 1,
             ),
             boxShadow: [
@@ -495,7 +566,9 @@ class _KasirMainScreenState extends State<KasirMainScreen> {
             style: GoogleFonts.plusJakartaSans(
               fontSize: 12.5,
               fontWeight: isSelected ? FontWeight.w800 : FontWeight.w600,
-              color: isSelected ? AppColors.espressoDark : AppColors.textSecondary,
+              color: isSelected
+                  ? AppColors.espressoDark
+                  : AppColors.textSecondary,
             ),
           ),
         ),
@@ -504,7 +577,11 @@ class _KasirMainScreenState extends State<KasirMainScreen> {
   }
 
   // 2-Column Product Card (Matching Image 2)
-  Widget _buildProductCard(BuildContext context, ProductModel product, CartProvider cart) {
+  Widget _buildProductCard(
+    BuildContext context,
+    ProductModel product,
+    CartProvider cart,
+  ) {
     final isSoldOut = product.isOutOfStock || !product.isActive;
     final inCartCount = cart.items
         .where((i) => i.productId == product.id)
@@ -528,7 +605,9 @@ class _KasirMainScreenState extends State<KasirMainScreen> {
           color: Colors.white,
           borderRadius: BorderRadius.circular(20),
           border: Border.all(
-            color: inCartCount > 0 ? AppColors.warmCaramel.withOpacity(0.5) : const Color(0xFFECECEC),
+            color: inCartCount > 0
+                ? AppColors.warmCaramel.withOpacity(0.5)
+                : const Color(0xFFECECEC),
             width: inCartCount > 0 ? 1.5 : 1,
           ),
           boxShadow: [
@@ -549,20 +628,17 @@ class _KasirMainScreenState extends State<KasirMainScreen> {
                 children: [
                   Positioned.fill(
                     child: ClipRRect(
-                      borderRadius: const BorderRadius.vertical(top: Radius.circular(19)),
+                      borderRadius: const BorderRadius.vertical(
+                        top: Radius.circular(19),
+                      ),
                       child: Container(
                         color: const Color(0xFFF4F0EA),
-                        child: product.imageUrl != null && product.imageUrl!.isNotEmpty
-                            ? Image.network(
-                                product.imageUrl!,
-                                fit: BoxFit.cover,
-                                errorBuilder: (_, __, ___) => const Center(
-                                  child: Icon(Icons.coffee, size: 36, color: AppColors.warmCaramel),
-                                ),
-                              )
-                            : const Center(
-                                child: Icon(Icons.coffee, size: 36, color: AppColors.warmCaramel),
-                              ),
+                        child: AdminProductImage(
+                          imageUrl: product.imageUrl,
+                          width: double.infinity,
+                          height: double.infinity,
+                          borderRadius: 0,
+                        ),
                       ),
                     ),
                   ),
@@ -577,7 +653,10 @@ class _KasirMainScreenState extends State<KasirMainScreen> {
                       decoration: BoxDecoration(
                         color: const Color(0xFFFFF7E6),
                         shape: BoxShape.circle,
-                        border: Border.all(color: const Color(0xFFFFD591), width: 1),
+                        border: Border.all(
+                          color: const Color(0xFFFFD591),
+                          width: 1,
+                        ),
                         boxShadow: [
                           BoxShadow(
                             color: Colors.black.withOpacity(0.08),
@@ -602,11 +681,16 @@ class _KasirMainScreenState extends State<KasirMainScreen> {
                       child: Container(
                         decoration: BoxDecoration(
                           color: Colors.black.withOpacity(0.55),
-                          borderRadius: const BorderRadius.vertical(top: Radius.circular(19)),
+                          borderRadius: const BorderRadius.vertical(
+                            top: Radius.circular(19),
+                          ),
                         ),
                         alignment: Alignment.center,
                         child: Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 10,
+                            vertical: 4,
+                          ),
                           decoration: BoxDecoration(
                             color: AppColors.berryRed,
                             borderRadius: BorderRadius.circular(8),
@@ -629,7 +713,10 @@ class _KasirMainScreenState extends State<KasirMainScreen> {
                       top: 8,
                       right: 8,
                       child: Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 8,
+                          vertical: 3,
+                        ),
                         decoration: BoxDecoration(
                           color: AppColors.espressoDark,
                           borderRadius: BorderRadius.circular(12),
@@ -708,11 +795,17 @@ class _KasirMainScreenState extends State<KasirMainScreen> {
                         const SizedBox(height: 2),
                         // Stock Indicator (Matching Image 2: "Stok : 12 porsi")
                         Text(
-                          product.trackStock ? 'Stok : ${product.stock} porsi' : 'Stok : Tersedia',
+                          product.trackStock
+                              ? 'Stok : ${product.stock} porsi'
+                              : 'Stok : Tersedia',
                           style: GoogleFonts.plusJakartaSans(
                             fontSize: 10.5,
-                            color: product.isLowStock ? AppColors.amberOrange : AppColors.textMuted,
-                            fontWeight: product.isLowStock ? FontWeight.w700 : FontWeight.w500,
+                            color: product.isLowStock
+                                ? AppColors.amberOrange
+                                : AppColors.textMuted,
+                            fontWeight: product.isLowStock
+                                ? FontWeight.w700
+                                : FontWeight.w500,
                           ),
                         ),
                       ],
@@ -736,280 +829,66 @@ class _KasirMainScreenState extends State<KasirMainScreen> {
     required VoidCallback onTap,
     int badgeCount = 0,
   }) {
-    return InkWell(
-      borderRadius: BorderRadius.circular(12),
-      onTap: onTap,
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Stack(
-              clipBehavior: Clip.none,
-              children: [
-                Icon(
-                  isSelected ? selectedIcon : icon,
-                  size: 24,
-                  color: isSelected ? const Color(0xFF261914) : const Color(0xFF8C8C8C),
-                ),
-                if (badgeCount > 0)
-                  Positioned(
-                    top: -4,
-                    right: -7,
-                    child: Container(
-                      padding: const EdgeInsets.all(3),
-                      decoration: const BoxDecoration(
-                        color: Color(0xFFE86328), // Orange badge matching screenshot
-                        shape: BoxShape.circle,
-                      ),
-                      constraints: const BoxConstraints(minWidth: 16, minHeight: 16),
-                      child: Text(
-                        '$badgeCount',
-                        textAlign: TextAlign.center,
-                        style: GoogleFonts.plusJakartaSans(
-                          fontSize: 9.5,
-                          fontWeight: FontWeight.w800,
-                          color: Colors.white,
-                        ),
-                      ),
-                    ),
-                  ),
-              ],
-            ),
-            const SizedBox(height: 4),
-            Text(
-              label,
-              style: GoogleFonts.plusJakartaSans(
-                fontSize: 10.5,
-                fontWeight: isSelected ? FontWeight.w800 : FontWeight.w500,
-                color: isSelected ? const Color(0xFF261914) : const Color(0xFF8C8C8C),
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  void _showKasirShiftReportModal(BuildContext context) {
-    final orderProvider = context.read<OrderProvider>();
-    final completedToday = orderProvider.orders.where((o) => o.isCompleted).toList();
-    final totalOmset = completedToday.fold<double>(0, (sum, o) => sum + o.totalAmount);
-
-    showModalBottomSheet(
-      context: context,
-      backgroundColor: Colors.transparent,
-      isScrollControlled: true,
-      builder: (ctx) => Container(
-        padding: const EdgeInsets.all(24),
-        decoration: const BoxDecoration(
-          color: Colors.white,
-          borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
-        ),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Center(
-              child: Container(
-                width: 38,
-                height: 4,
-                margin: const EdgeInsets.only(bottom: 16),
-                decoration: BoxDecoration(
-                  color: Colors.grey[300],
-                  borderRadius: BorderRadius.circular(2),
-                ),
-              ),
-            ),
-            Row(
-              children: [
-                Container(
-                  padding: const EdgeInsets.all(10),
-                  decoration: BoxDecoration(
-                    color: AppColors.roastedCoffee.withOpacity(0.12),
-                    borderRadius: BorderRadius.circular(12),
-                  ),
-                  child: const Icon(Icons.bar_chart_rounded, color: AppColors.roastedCoffee, size: 24),
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        'Ringkasan Shift Kasir',
-                        style: GoogleFonts.plusJakartaSans(
-                          fontSize: 16,
-                          fontWeight: FontWeight.w800,
-                          color: AppColors.espressoDark,
-                        ),
-                      ),
-                      Text(
-                        'Rekapitulasi penjualan shift kasir hari ini',
-                        style: GoogleFonts.plusJakartaSans(
-                          fontSize: 12,
-                          color: AppColors.textSecondary,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 20),
-            Container(
-              padding: const EdgeInsets.all(16),
-              decoration: BoxDecoration(
-                color: const Color(0xFFF9FAFB),
-                borderRadius: BorderRadius.circular(16),
-                border: Border.all(color: const Color(0xFFE5E7EB)),
-              ),
-              child: Column(
-                children: [
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      Text(
-                        'Pesanan Selesai',
-                        style: GoogleFonts.plusJakartaSans(fontSize: 13, color: AppColors.textSecondary),
-                      ),
-                      Text(
-                        '${completedToday.length} Transaksi',
-                        style: GoogleFonts.plusJakartaSans(fontSize: 14, fontWeight: FontWeight.w800, color: AppColors.espressoDark),
-                      ),
-                    ],
-                  ),
-                  const Divider(height: 20),
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      Text(
-                        'Total Penjualan Shift',
-                        style: GoogleFonts.plusJakartaSans(fontSize: 13, color: AppColors.textSecondary),
-                      ),
-                      Text(
-                        CurrencyFormatter.format(totalOmset),
-                        style: GoogleFonts.plusJakartaSans(fontSize: 16, fontWeight: FontWeight.w900, color: AppColors.espressoDark),
-                      ),
-                    ],
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(height: 14),
-            Text(
-              'Untuk laporan laba-rugi & export PDF lengkap, silakan masuk menggunakan Akun Admin.',
-              style: GoogleFonts.plusJakartaSans(fontSize: 11.5, color: AppColors.textMuted),
-            ),
-            const SizedBox(height: 20),
-            SizedBox(
-              width: double.infinity,
-              child: ElevatedButton(
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: AppColors.roastedCoffee,
-                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-                  padding: const EdgeInsets.symmetric(vertical: 12),
-                ),
-                onPressed: () => Navigator.pop(ctx),
-                child: const Text('Tutup', style: TextStyle(fontWeight: FontWeight.bold)),
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  void _showUserLogoutSheet(BuildContext context, AuthProvider auth) {
-    showModalBottomSheet(
-      context: context,
-      backgroundColor: Colors.white,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
-      ),
-      builder: (ctx) => SafeArea(
+    return Expanded(
+      child: InkWell(
+        borderRadius: BorderRadius.circular(12),
+        onTap: onTap,
         child: Padding(
-          padding: const EdgeInsets.all(24),
+          padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 4),
           child: Column(
             mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Row(
+              Stack(
+                clipBehavior: Clip.none,
                 children: [
-                  CircleAvatar(
-                    radius: 24,
-                    backgroundColor: AppColors.activePillCream,
-                    child: Text(
-                      auth.currentProfile?.fullName.isNotEmpty == true
-                          ? auth.currentProfile!.fullName[0].toUpperCase()
-                          : 'K',
-                      style: GoogleFonts.plusJakartaSans(
-                        fontSize: 18,
-                        fontWeight: FontWeight.w800,
-                        color: AppColors.espressoDark,
+                  Icon(
+                    isSelected ? selectedIcon : icon,
+                    size: 24,
+                    color: isSelected
+                        ? const Color(0xFF261914)
+                        : const Color(0xFF8C8C8C),
+                  ),
+                  if (badgeCount > 0)
+                    Positioned(
+                      top: -4,
+                      right: -7,
+                      child: Container(
+                        padding: const EdgeInsets.all(3),
+                        decoration: const BoxDecoration(
+                          color: Color(
+                            0xFFE86328,
+                          ), // Orange badge matching screenshot
+                          shape: BoxShape.circle,
+                        ),
+                        constraints: const BoxConstraints(
+                          minWidth: 16,
+                          minHeight: 16,
+                        ),
+                        child: Text(
+                          '$badgeCount',
+                          textAlign: TextAlign.center,
+                          style: GoogleFonts.plusJakartaSans(
+                            fontSize: 9.5,
+                            fontWeight: FontWeight.w800,
+                            color: Colors.white,
+                          ),
+                        ),
                       ),
                     ),
-                  ),
-                  const SizedBox(width: 14),
-                  Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        auth.currentProfile?.fullName ?? 'Kasir COFFI',
-                        style: GoogleFonts.plusJakartaSans(
-                          fontSize: 16,
-                          fontWeight: FontWeight.w800,
-                          color: AppColors.espressoDark,
-                        ),
-                      ),
-                      Text(
-                        'Role: ${auth.currentProfile?.role.toUpperCase()}',
-                        style: GoogleFonts.plusJakartaSans(
-                          fontSize: 12,
-                          color: AppColors.textSecondary,
-                        ),
-                      ),
-                    ],
-                  ),
                 ],
               ),
-              const SizedBox(height: 20),
-              const Divider(),
-              const SizedBox(height: 10),
-              ListTile(
-                leading: const Icon(Icons.receipt_long, color: AppColors.roastedCoffee),
-                title: const Text('Status Antrean Dapur'),
-                onTap: () {
-                  Navigator.pop(ctx);
-                  Navigator.push(
-                    context,
-                    MaterialPageRoute(builder: (_) => const KasirOrdersTrackingScreen()),
-                  );
-                },
-              ),
-              if (auth.currentProfile?.isAdmin == true)
-                ListTile(
-                  leading: const Icon(Icons.admin_panel_settings, color: AppColors.roastedCoffee),
-                  title: const Text('Ke Dashboard Admin'),
-                  onTap: () {
-                    Navigator.pop(ctx);
-                    Navigator.pushReplacement(
-                      context,
-                      MaterialPageRoute(builder: (_) => const AdminMainScreen()),
-                    );
-                  },
+              const SizedBox(height: 4),
+              Text(
+                label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: GoogleFonts.plusJakartaSans(
+                  fontSize: 10.5,
+                  fontWeight: isSelected ? FontWeight.w800 : FontWeight.w500,
+                  color: isSelected
+                      ? const Color(0xFF261914)
+                      : const Color(0xFF8C8C8C),
                 ),
-              ListTile(
-                leading: const Icon(Icons.logout, color: AppColors.berryRed),
-                title: const Text('Keluar Akun', style: TextStyle(color: AppColors.berryRed)),
-                onTap: () {
-                  Navigator.pop(ctx);
-                  auth.logout();
-                  Navigator.pushReplacement(
-                    context,
-                    MaterialPageRoute(builder: (_) => const LoginScreen()),
-                  );
-                },
               ),
             ],
           ),
