@@ -1,5 +1,9 @@
+import 'dart:io';
+import 'dart:math';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
+import 'package:mobile_scanner/mobile_scanner.dart';
 import 'package:provider/provider.dart';
 import 'package:uuid/uuid.dart';
 import '../../../core/constants/app_colors.dart';
@@ -60,6 +64,7 @@ class _AdminProductFormScreenState extends State<AdminProductFormScreen> {
   ];
 
   late final TextEditingController _nameController;
+  late final TextEditingController _barcodeController;
   late final TextEditingController _hppController;
   late final TextEditingController _priceController;
   late final TextEditingController _descController;
@@ -79,6 +84,7 @@ class _AdminProductFormScreenState extends State<AdminProductFormScreen> {
     super.initState();
     final p = widget.existingProduct;
     _nameController = TextEditingController(text: p?.name ?? '');
+    _barcodeController = TextEditingController(text: p?.barcode ?? '');
     _hppController = TextEditingController(
       text: p != null && p.costPrice > 0
           ? CurrencyFormatter.formatNumber(p.costPrice)
@@ -108,6 +114,7 @@ class _AdminProductFormScreenState extends State<AdminProductFormScreen> {
   @override
   void dispose() {
     _nameController.dispose();
+    _barcodeController.dispose();
     _hppController.dispose();
     _priceController.dispose();
     _descController.dispose();
@@ -115,6 +122,47 @@ class _AdminProductFormScreenState extends State<AdminProductFormScreen> {
     _minStockController.dispose();
     _imageUrlController.dispose();
     super.dispose();
+  }
+
+  void _generateSkuBarcode() {
+    final rawName = _nameController.text.trim().toUpperCase();
+    final lettersOnly = rawName.replaceAll(RegExp(r'[^A-Z]'), '');
+    final prefix = lettersOnly.length >= 2
+        ? lettersOnly.substring(0, 2)
+        : 'CF';
+
+    final existingCodes = context
+        .read<MenuProvider>()
+        .products
+        .map((e) => e.barcode?.trim().toUpperCase())
+        .whereType<String>()
+        .toSet();
+
+    final rand = Random();
+    String candidate;
+    do {
+      final numPart = (1000 + rand.nextInt(9000)).toString();
+      candidate = '$prefix-$numPart';
+    } while (existingCodes.contains(candidate));
+
+    setState(() => _barcodeController.text = candidate);
+  }
+
+  Future<void> _scanBarcodeWithCamera() async {
+    final scanned = await Navigator.push<String>(
+      context,
+      MaterialPageRoute(
+        builder: (_) => const _AdminBarcodeCaptureScreen(),
+      ),
+    );
+    if (!mounted || scanned == null || scanned.trim().isEmpty) return;
+    setState(() => _barcodeController.text = scanned.trim());
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text('Barcode terdeteksi: ${scanned.trim()}'),
+        backgroundColor: AppColors.figmaReadyGreen,
+      ),
+    );
   }
 
   void _showPhotoPickerSheet() {
@@ -327,6 +375,9 @@ class _AdminProductFormScreenState extends State<AdminProductFormScreen> {
           ? _imageUrlController.text.trim()
           : 'assets/images/products/coffi_aren.png',
       unit: _selectedUnit,
+      barcode: _barcodeController.text.trim().isNotEmpty
+          ? _barcodeController.text.trim()
+          : null,
     );
 
     await menu.saveProduct(product);
@@ -656,6 +707,122 @@ class _AdminProductFormScreenState extends State<AdminProductFormScreen> {
                   const SizedBox(height: 6),
                   Text(
                     'Contoh: pcs, cup, botol, pack, kg, liter',
+                    style: GoogleFonts.plusJakartaSans(
+                      fontSize: 11.5,
+                      color: const Color(0xFFA88D7B),
+                    ),
+                  ),
+
+                  const SizedBox(height: 16),
+
+                  // 4b. Kode SKU / Barcode (Input Manual, Generate, atau Scan Kamera)
+                  _buildLabel('Kode SKU / Barcode'),
+                  const SizedBox(height: 8),
+                  TextField(
+                    controller: _barcodeController,
+                    onChanged: (_) => setState(() {}),
+                    style: _inputTextStyle(),
+                    decoration: _fieldDecoration(
+                      hint: 'Contoh: CF-001 atau 8991234567890',
+                    ).copyWith(
+                      prefixIcon: const Icon(
+                        Icons.qr_code_2_rounded,
+                        color: Color(0xFF9C7F6C),
+                        size: 20,
+                      ),
+                      suffixIcon: _barcodeController.text.isNotEmpty
+                          ? IconButton(
+                              tooltip: 'Hapus kode',
+                              icon: const Icon(
+                                Icons.close_rounded,
+                                size: 18,
+                                color: Color(0xFFA88D7B),
+                              ),
+                              onPressed: () {
+                                _barcodeController.clear();
+                                setState(() {});
+                              },
+                            )
+                          : null,
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: SizedBox(
+                          height: 42,
+                          child: OutlinedButton.icon(
+                            onPressed: _generateSkuBarcode,
+                            style: OutlinedButton.styleFrom(
+                              backgroundColor: const Color(0xFFF6EFE8),
+                              foregroundColor: AppColors.figmaCoffee,
+                              side: const BorderSide(
+                                color: Color(0xFFE8DDD3),
+                              ),
+                              padding: const EdgeInsets.symmetric(horizontal: 8),
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(12),
+                              ),
+                            ),
+                            icon: const Icon(
+                              Icons.auto_awesome_rounded,
+                              size: 16,
+                            ),
+                            label: FittedBox(
+                              fit: BoxFit.scaleDown,
+                              child: Text(
+                                'Generate',
+                                style: GoogleFonts.plusJakartaSans(
+                                  fontSize: 12.5,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: SizedBox(
+                          height: 42,
+                          child: OutlinedButton.icon(
+                            onPressed: _scanBarcodeWithCamera,
+                            style: OutlinedButton.styleFrom(
+                              backgroundColor: const Color(0xFF1E232A),
+                              foregroundColor: Colors.white,
+                              side: const BorderSide(
+                                color: Color(0xFF1E232A),
+                              ),
+                              padding: const EdgeInsets.symmetric(horizontal: 8),
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(12),
+                              ),
+                            ),
+                            icon: const Icon(
+                              Icons.qr_code_scanner_rounded,
+                              size: 16,
+                              color: Colors.white,
+                            ),
+                            label: FittedBox(
+                              fit: BoxFit.scaleDown,
+                              child: Text(
+                                'Scan Kamera',
+                                style: GoogleFonts.plusJakartaSans(
+                                  fontSize: 12.5,
+                                  fontWeight: FontWeight.w700,
+                                  color: Colors.white,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 6),
+                  Text(
+                    'Kode SKU/Barcode otomatis terbaca di menu Scan Barcode kasir.',
                     style: GoogleFonts.plusJakartaSans(
                       fontSize: 11.5,
                       color: const Color(0xFFA88D7B),
@@ -1048,4 +1215,221 @@ class _PresetPhoto {
   final String path;
 
   const _PresetPhoto({required this.label, required this.path});
+}
+
+class _AdminBarcodeCaptureScreen extends StatefulWidget {
+  const _AdminBarcodeCaptureScreen();
+
+  @override
+  State<_AdminBarcodeCaptureScreen> createState() =>
+      _AdminBarcodeCaptureScreenState();
+}
+
+class _AdminBarcodeCaptureScreenState extends State<_AdminBarcodeCaptureScreen>
+    with SingleTickerProviderStateMixin {
+  MobileScannerController? _controller;
+  late final AnimationController _scanLineController;
+  late final Animation<double> _scanLineAlignY;
+  bool _torchOn = false;
+  bool _hasPopped = false;
+
+  bool get _supportsLiveCamera {
+    if (kIsWeb) return true;
+    if (Platform.environment.containsKey('FLUTTER_TEST')) return false;
+    return Platform.isAndroid || Platform.isIOS || Platform.isMacOS;
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _scanLineController = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 1700),
+    )..repeat(reverse: true);
+    _scanLineAlignY = Tween<double>(begin: -0.78, end: 0.78).animate(
+      CurvedAnimation(parent: _scanLineController, curve: Curves.easeInOut),
+    );
+    if (_supportsLiveCamera) {
+      _controller = MobileScannerController(
+        detectionSpeed: DetectionSpeed.normal,
+        facing: CameraFacing.back,
+      );
+    }
+  }
+
+  @override
+  void dispose() {
+    _scanLineController.dispose();
+    _controller?.dispose();
+    super.dispose();
+  }
+
+  void _onDetect(BarcodeCapture capture) {
+    if (_hasPopped) return;
+    final raw = capture.barcodes.isNotEmpty
+        ? capture.barcodes.first.rawValue?.trim()
+        : null;
+    if (raw == null || raw.isEmpty) return;
+    _hasPopped = true;
+    if (mounted) {
+      Navigator.pop(context, raw);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      backgroundColor: const Color(0xFF140F0D),
+      appBar: AppBar(
+        backgroundColor: const Color(0xFF261914),
+        foregroundColor: Colors.white,
+        elevation: 0,
+        title: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              'Scan Barcode Produk',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: GoogleFonts.plusJakartaSans(
+                fontSize: 16,
+                fontWeight: FontWeight.w800,
+                color: Colors.white,
+              ),
+            ),
+            Text(
+              'Otomatis mengisi kolom SKU / Barcode',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: GoogleFonts.plusJakartaSans(
+                fontSize: 11,
+                color: const Color(0xFFD6C3B4),
+              ),
+            ),
+          ],
+        ),
+        actions: [
+          if (_supportsLiveCamera && _controller != null) ...[
+            IconButton(
+              tooltip: _torchOn ? 'Matikan Flash' : 'Nyalakan Flash',
+              onPressed: () async {
+                await _controller?.toggleTorch();
+                if (mounted) setState(() => _torchOn = !_torchOn);
+              },
+              icon: Icon(
+                _torchOn ? Icons.flash_on_rounded : Icons.flash_off_rounded,
+                color: _torchOn ? const Color(0xFFFDE68A) : Colors.white,
+              ),
+            ),
+            IconButton(
+              tooltip: 'Ganti Kamera',
+              onPressed: () => _controller?.switchCamera(),
+              icon: const Icon(Icons.cameraswitch_rounded, color: Colors.white),
+            ),
+          ],
+        ],
+      ),
+      body: Stack(
+        fit: StackFit.expand,
+        children: [
+          if (_supportsLiveCamera && _controller != null)
+            MobileScanner(
+              controller: _controller!,
+              onDetect: _onDetect,
+              errorBuilder: (_, _) => _buildPlaceholder(
+                'Kamera tidak tersedia atau izin kamera belum diberikan.',
+              ),
+            )
+          else
+            _buildPlaceholder(
+              'Arahkan kamera ke barcode kemasan produk.',
+            ),
+          Center(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Container(
+                  width: 240,
+                  height: 150,
+                  decoration: BoxDecoration(
+                    borderRadius: BorderRadius.circular(22),
+                    border: Border.all(
+                      color: const Color(0xFFFDE68A),
+                      width: 2.5,
+                    ),
+                    color: Colors.black.withOpacity(0.12),
+                  ),
+                  child: AnimatedBuilder(
+                    animation: _scanLineAlignY,
+                    builder: (context, child) {
+                      return Align(
+                        alignment: Alignment(0, _scanLineAlignY.value),
+                        child: child,
+                      );
+                    },
+                    child: Container(
+                      height: 2.5,
+                      margin: const EdgeInsets.symmetric(horizontal: 14),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFEF4444),
+                        borderRadius: BorderRadius.circular(2),
+                        boxShadow: [
+                          BoxShadow(
+                            color: const Color(0xFFEF4444).withOpacity(0.65),
+                            blurRadius: 8,
+                            spreadRadius: 1,
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 14),
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 14,
+                    vertical: 6,
+                  ),
+                  decoration: BoxDecoration(
+                    color: Colors.black.withOpacity(0.62),
+                    borderRadius: BorderRadius.circular(18),
+                  ),
+                  child: Text(
+                    'Arahkan barcode produk ke dalam kotak',
+                    style: GoogleFonts.plusJakartaSans(
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w600,
+                      color: Colors.white,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildPlaceholder(String message) {
+    return Container(
+      decoration: const BoxDecoration(
+        gradient: LinearGradient(
+          colors: [Color(0xFF281D18), Color(0xFF140F0D)],
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+        ),
+      ),
+      alignment: Alignment.topCenter,
+      padding: const EdgeInsets.fromLTRB(24, 24, 24, 16),
+      child: Text(
+        message,
+        textAlign: TextAlign.center,
+        style: GoogleFonts.plusJakartaSans(
+          fontSize: 12,
+          color: const Color(0xFFD6C3B4),
+        ),
+      ),
+    );
+  }
 }
