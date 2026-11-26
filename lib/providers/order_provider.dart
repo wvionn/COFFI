@@ -72,10 +72,30 @@ class OrderProvider extends ChangeNotifier {
     notifyListeners();
   }
 
+  Future<void> refreshOrders() async {
+    _orders = await _service.fetchOrders();
+    notifyListeners();
+  }
+
   Future<bool> updateStatus(String orderId, String newStatus) async {
+    // Optimistically update local state so Antrean & Dapur react immediately without stale cards
+    final idx = _orders.indexWhere((o) => o.id == orderId);
+    OrderModel? previousOrder;
+    if (idx != -1) {
+      previousOrder = _orders[idx];
+      _orders[idx] = _orders[idx].copyWith(
+        status: newStatus,
+        updatedAt: DateTime.now(),
+      );
+      notifyListeners();
+    }
+
     final success = await _service.updateOrderStatus(orderId, newStatus);
     if (success) {
       SoundService.playSuccessChime();
+    } else if (previousOrder != null && idx != -1 && idx < _orders.length) {
+      _orders[idx] = previousOrder;
+      notifyListeners();
     }
     return success;
   }

@@ -116,6 +116,22 @@ class CartProvider extends ChangeNotifier {
     }
   }
 
+  /// Undoes a recent barcode/quick addition by decrementing or removing the matching item.
+  void undoProductAddition({
+    required String productId,
+    int quantity = 1,
+    String? notes,
+  }) {
+    final index = _items.indexWhere(
+      (item) =>
+          item.productId == productId && (item.notes ?? '') == (notes ?? ''),
+    );
+    if (index != -1) {
+      final current = _items[index];
+      updateQuantity(current.id, current.quantity - quantity);
+    }
+  }
+
   void updateQuantity(String itemId, int newQuantity) {
     if (newQuantity <= 0) {
       removeItem(itemId);

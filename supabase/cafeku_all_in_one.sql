@@ -117,9 +117,12 @@ CREATE TABLE IF NOT EXISTS public.products (
     track_stock BOOLEAN DEFAULT TRUE,
     is_active BOOLEAN DEFAULT TRUE,
     image_url TEXT,
+    barcode VARCHAR(100),
     created_at TIMESTAMPTZ DEFAULT NOW(),
     updated_at TIMESTAMPTZ DEFAULT NOW()
 );
+
+ALTER TABLE public.products ADD COLUMN IF NOT EXISTS barcode VARCHAR(100);
 
 -- 7. ORDERS (Pesanan)
 CREATE TABLE IF NOT EXISTS public.orders (

@@ -355,16 +355,20 @@ class AdminHeader extends StatelessWidget {
   }
 }
 
-/// Shared product thumbnail supporting both local assets and network URLs.
+/// Shared product thumbnail supporting Supabase Storage URLs, network URLs, and bundled .jpg/.png assets.
 class AdminProductImage extends StatelessWidget {
   final String? imageUrl;
   final double size;
+  final double? width;
+  final double? height;
   final double borderRadius;
 
   const AdminProductImage({
     super.key,
     required this.imageUrl,
     this.size = 56,
+    this.width,
+    this.height,
     this.borderRadius = 14,
   });
 
@@ -372,24 +376,38 @@ class AdminProductImage extends StatelessWidget {
   Widget build(BuildContext context) {
     return ClipRRect(
       borderRadius: BorderRadius.circular(borderRadius),
-      child: SizedBox(width: size, height: size, child: _buildContent()),
+      child: SizedBox(
+        width: width ?? size,
+        height: height ?? size,
+        child: _buildContent(),
+      ),
     );
   }
 
-  static const Set<String> _bundledProductPngs = {
+  static const List<String> _bundledProductAssets = [
+    'butter_croissant.jpg',
     'butter_croissant.png',
+    'cafe_latte.jpg',
     'cafe_latte.png',
+    'coffi_aren.jpg',
     'coffi_aren.png',
+    'dark_choco.jpg',
     'dark_choco.png',
+    'french_fries.jpg.jpg',
     'iced_americano.png',
+    'matcha_latte.jpg',
     'matcha_latte.png',
+    'royal_thai_tea.jpg',
     'royal_thai_tea.png',
-  };
+  ];
 
   String? _localFallbackAsset(String rawUrl) {
     final lower = rawUrl.toLowerCase();
-    for (final fileName in _bundledProductPngs) {
-      final stem = fileName.replaceAll('.png', '');
+    for (final fileName in _bundledProductAssets) {
+      final stem = fileName
+          .replaceAll('.jpg.jpg', '')
+          .replaceAll('.jpg', '')
+          .replaceAll('.png', '');
       if (lower.contains(stem)) {
         return 'assets/images/products/$fileName';
       }
@@ -418,11 +436,14 @@ class AdminProductImage extends StatelessWidget {
 
     if (resolved.startsWith('assets/')) {
       final lowerRes = resolved.toLowerCase();
-      final String? altAsset = lowerRes.endsWith('.jpg')
-          ? '${resolved.substring(0, resolved.length - 4)}.png'
-          : (lowerRes.endsWith('.png')
-              ? '${resolved.substring(0, resolved.length - 4)}.jpg'
-              : null);
+      final String? altAsset =
+          lowerRes.endsWith('.jpg') && !lowerRes.endsWith('.jpg.jpg')
+              ? (lowerRes.contains('french_fries')
+                  ? 'assets/images/products/french_fries.jpg.jpg'
+                  : '${resolved.substring(0, resolved.length - 4)}.png')
+              : (lowerRes.endsWith('.png')
+                  ? '${resolved.substring(0, resolved.length - 4)}.jpg'
+                  : null);
       return Image.asset(
         resolved,
         fit: BoxFit.cover,

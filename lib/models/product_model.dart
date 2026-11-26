@@ -13,6 +13,7 @@ class ProductModel {
   final bool isActive;
   final String? imageUrl;
   final String? unit; // In-app display unit: 'cup', 'pcs', 'botol', 'pack', 'porsi', 'kg', 'liter'
+  final String? barcode; // Product SKU or barcode string
 
   ProductModel({
     required this.id,
@@ -27,6 +28,7 @@ class ProductModel {
     this.isActive = true,
     this.imageUrl,
     this.unit = 'cup',
+    this.barcode,
   });
 
   String get displayUnit => (unit != null && unit!.isNotEmpty) ? unit! : 'cup';
@@ -60,20 +62,20 @@ class ProductModel {
 
     final lower = raw.toLowerCase();
     if (lower.contains('french_fries')) {
-      return 'https://images.unsplash.com/photo-1576107232684-1279f3908594?w=500&auto=format&fit=crop&q=60';
+      return 'assets/images/products/french_fries.jpg.jpg';
     }
 
-    // Normalize asset paths (including legacy .jpg entries in Supabase) to live Supabase Storage or valid local .png
+    // Normalize asset paths (including pulled .jpg and .png assets) to live Supabase Storage or valid local asset
     if (raw.startsWith('assets/images/products/')) {
       final fileName = raw.split('/').last;
-      final normalizedFile = fileName.toLowerCase().endsWith('.jpg')
+      final normalizedPng = fileName.toLowerCase().endsWith('.jpg')
           ? '${fileName.substring(0, fileName.length - 4)}.png'
           : fileName;
       final base = SupabaseConfig.supabaseUrl.trim().replaceAll(RegExp(r'/+$'), '');
-      if (base.isNotEmpty && _supabaseBucketPngs.contains(normalizedFile)) {
-        return '$base/storage/v1/object/public/Products/$normalizedFile';
+      if (base.isNotEmpty && _supabaseBucketPngs.contains(normalizedPng)) {
+        return '$base/storage/v1/object/public/Products/$normalizedPng';
       }
-      return 'assets/images/products/$normalizedFile';
+      return raw;
     }
 
     final base = SupabaseConfig.supabaseUrl.trim().replaceAll(RegExp(r'/+$'), '');
@@ -112,6 +114,11 @@ class ProductModel {
           : (map['is_active'] as bool? ?? true),
       imageUrl: _resolveImageUrl(map['image_url']),
       unit: map['unit']?.toString() ?? 'cup',
+      barcode: map['barcode']?.toString().trim().isNotEmpty == true
+          ? map['barcode'].toString().trim()
+          : (map['sku']?.toString().trim().isNotEmpty == true
+                ? map['sku'].toString().trim()
+                : null),
     );
   }
 
@@ -127,6 +134,7 @@ class ProductModel {
       'min_stock': minStock,
       'is_active': isActive,
       'image_url': imageUrl,
+      'barcode': barcode,
     };
   }
 
@@ -143,6 +151,7 @@ class ProductModel {
     bool? isActive,
     String? imageUrl,
     String? unit,
+    String? barcode,
   }) {
     return ProductModel(
       id: id ?? this.id,
@@ -157,6 +166,7 @@ class ProductModel {
       isActive: isActive ?? this.isActive,
       imageUrl: imageUrl ?? this.imageUrl,
       unit: unit ?? this.unit,
+      barcode: barcode ?? this.barcode,
     );
   }
 }
