@@ -32,26 +32,47 @@ class OrderProvider extends ChangeNotifier {
   String? get lastSyncedProfileId => _lastSyncedProfileId;
 
   // Kitchen KDS & Cashier categorizations
-  List<OrderModel> get waitingValidationOrders => _orders.where((o) => o.isWaitingValidation).toList();
-  List<OrderModel> get newKitchenOrders => _orders.where((o) => o.isPending).toList();
-  List<OrderModel> get inProgressKitchenOrders => _orders.where((o) => o.isProcessing).toList();
-  List<OrderModel> get readyKitchenOrders => _orders.where((o) => o.isReady).toList();
-  List<OrderModel> get deliveringOrders => _orders.where((o) => o.isDelivering).toList();
-  List<OrderModel> get completedOrders => _orders.where((o) => o.isCompleted).toList();
+  List<OrderModel> get waitingValidationOrders =>
+      _orders.where((o) => o.isWaitingValidation).toList();
+  List<OrderModel> get newKitchenOrders =>
+      _orders.where((o) => o.isPending).toList();
+  List<OrderModel> get inProgressKitchenOrders =>
+      _orders.where((o) => o.isProcessing).toList();
+  List<OrderModel> get readyKitchenOrders =>
+      _orders.where((o) => o.isReady).toList();
+  List<OrderModel> get deliveringOrders =>
+      _orders.where((o) => o.isDelivering).toList();
+  List<OrderModel> get completedOrders =>
+      _orders.where((o) => o.isCompleted).toList();
 
-  int get activeTicketsCount => newKitchenOrders.length + inProgressKitchenOrders.length;
-  List<OrderModel> get activeOrders => _orders.where((o) => !o.isCompleted && !o.isCancelled).toList();
+  int get activeTicketsCount =>
+      newKitchenOrders.length + inProgressKitchenOrders.length;
+  List<OrderModel> get activeOrders =>
+      _orders.where((o) => !o.isCompleted && !o.isCancelled).toList();
 
   OrderProvider() {
     init();
+  }
+
+  void _applyOrdersList(List<OrderModel> nextOrders) {
+    _orders = nextOrders;
+    final activeIds = _orders.map((o) => o.id).toSet();
+    _sessionCustomerOrderIds.removeWhere((id) => !activeIds.contains(id));
+    if (_incomingAlertOrder != null &&
+        !activeIds.contains(_incomingAlertOrder!.id)) {
+      _incomingAlertOrder = null;
+    }
   }
 
   Future<void> init() async {
     _isLoading = true;
     notifyListeners();
 
-    _orders = await _service.fetchOrders(
-      filterCustomerId: AuthService.instance.currentProfile?.id,
+    _applyOrdersList(
+      await _service.fetchOrders(
+        filterCustomerId: AuthService.instance.currentProfile?.id,
+        filterCustomerName: AuthService.instance.currentProfile?.fullName,
+      ),
     );
     _lastSyncedProfileId = AuthService.instance.currentProfile?.id;
     _isLoading = false;
@@ -59,7 +80,19 @@ class OrderProvider extends ChangeNotifier {
 
     _ordersSubscription?.cancel();
     _ordersSubscription = _service.ordersStream.listen((updatedList) {
-      _orders = updatedList;
+      final previousItemsByOrder = {
+        for (final prev in _orders)
+          if (prev.items.isNotEmpty) prev.id: prev.items,
+      };
+      _applyOrdersList(
+        updatedList.map((incoming) {
+          if (incoming.items.isEmpty &&
+              previousItemsByOrder.containsKey(incoming.id)) {
+            return incoming.copyWith(items: previousItemsByOrder[incoming.id]);
+          }
+          return incoming;
+        }).toList(),
+      );
       notifyListeners();
     });
 
@@ -98,7 +131,12 @@ class OrderProvider extends ChangeNotifier {
     notifyListeners();
 
     await _service.syncPendingData();
-    _orders = await _service.fetchOrders(filterCustomerId: profile?.id);
+    _applyOrdersList(
+      await _service.fetchOrders(
+        filterCustomerId: profile?.id,
+        filterCustomerName: profile?.fullName,
+      ),
+    );
     _lastSyncedProfileId = profile?.id;
 
     _isLoading = false;
@@ -115,17 +153,26 @@ class OrderProvider extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<void> refreshOrders({String? customerId}) async {
+  Future<void> refreshOrders({String? customerId, String? customerName}) async {
     _errorMessage = null;
-    await _service.syncPendingData();
-    _orders = await _service.fetchOrders(
-      filterCustomerId: customerId ?? AuthService.instance.currentProfile?.id,
-    );
-    if (customerId != null || AuthService.instance.currentProfile != null) {
-      _lastSyncedProfileId =
-          customerId ?? AuthService.instance.currentProfile?.id;
-    }
+    _isLoading = true;
     notifyListeners();
+    try {
+      await _service.syncPendingData();
+      final activeProfile = AuthService.instance.currentProfile;
+      _applyOrdersList(
+        await _service.fetchOrders(
+          filterCustomerId: customerId ?? activeProfile?.id,
+          filterCustomerName: customerName ?? activeProfile?.fullName,
+        ),
+      );
+      if (customerId != null || activeProfile != null) {
+        _lastSyncedProfileId = customerId ?? activeProfile?.id;
+      }
+    } finally {
+      _isLoading = false;
+      notifyListeners();
+    }
   }
 
   Future<bool> updateStatus(String orderId, String newStatus) async {
@@ -166,7 +213,10 @@ class OrderProvider extends ChangeNotifier {
     if (idx != -1) {
       final order = _orders[idx];
       final updatedItems = order.items
-          .map((item) => item.id == itemId ? item.copyWith(isCompleted: nextVal) : item)
+          .map(
+            (item) =>
+                item.id == itemId ? item.copyWith(isCompleted: nextVal) : item,
+          )
           .toList();
       _orders[idx] = order.copyWith(items: updatedItems);
       notifyListeners();
@@ -180,8 +230,9 @@ class OrderProvider extends ChangeNotifier {
     final idx = _orders.indexWhere((o) => o.id == orderId);
     if (idx != -1) {
       final order = _orders[idx];
-      final completedItems =
-          order.items.map((item) => item.copyWith(isCompleted: true)).toList();
+      final completedItems = order.items
+          .map((item) => item.copyWith(isCompleted: true))
+          .toList();
       _orders[idx] = order.copyWith(items: completedItems);
       notifyListeners();
     }
@@ -193,7 +244,10 @@ class OrderProvider extends ChangeNotifier {
   static String _normalizePersonName(String? raw) {
     if (raw == null || raw.trim().isEmpty) return '';
     return raw
-        .replaceAll(RegExp(r'\s*\((Pelanggan|Guest)\)\s*', caseSensitive: false), ' ')
+        .replaceAll(
+          RegExp(r'\s*\((Pelanggan|Guest)\)\s*', caseSensitive: false),
+          ' ',
+        )
         .replaceAll(RegExp(r'\s+'), ' ')
         .trim()
         .toLowerCase();
@@ -302,8 +356,13 @@ class OrderProvider extends ChangeNotifier {
       orderType: cart.orderType,
       tableId: cart.selectedTable?.id,
       tableNumber: cart.selectedTable?.tableNumber,
-      customerId: customerProfile?.id,
-      customerName: cart.customerName.isNotEmpty ? cart.customerName : customerProfile?.fullName,
+      customerId:
+          customerProfile?.id ??
+          AuthService.instance.currentProfile?.id ??
+          _service.currentAuthUserId,
+      customerName: cart.customerName.isNotEmpty
+          ? cart.customerName
+          : customerProfile?.fullName,
       customerPhone: cart.customerPhone,
       deliveryAddress: cart.deliveryAddress,
       cashierId: null,

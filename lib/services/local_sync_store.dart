@@ -236,8 +236,9 @@ class LocalSyncStore {
       pendingProducts:
           _products.values.where((p) => p.isSynced == 0).length +
           _pendingDeletedProductIds.length,
-      pendingStockMovements:
-          _stockMovements.values.where((m) => m.isSynced == 0).length,
+      pendingStockMovements: _stockMovements.values
+          .where((m) => m.isSynced == 0)
+          .length,
       pendingShifts: _shifts.values.where((s) => s.isSynced == 0).length,
       isSyncing: _isSyncing,
       lastSyncedAt: _lastSyncedAt,
@@ -270,6 +271,8 @@ class LocalSyncStore {
       ..sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
     return list;
   }
+
+  ProductModel? getProductById(String productId) => _products[productId];
 
   List<ProductModel> getUnsyncedProducts() =>
       _products.values.where((p) => p.isSynced == 0).toList();
@@ -313,11 +316,7 @@ class LocalSyncStore {
     }
   }
 
-  bool isOrderOwnedBy(
-    String orderId, {
-    String? customerId,
-    String? email,
-  }) {
+  bool isOrderOwnedBy(String orderId, {String? customerId, String? email}) {
     final cleanId = customerId?.trim();
     if (cleanId != null &&
         cleanId.isNotEmpty &&
@@ -428,7 +427,9 @@ class LocalSyncStore {
       updatedAt: order.updatedAt ?? DateTime.now(),
     );
     final cid = order.customerId?.trim();
-    if (cid != null && cid.isNotEmpty && _orderOwnerByOrderId[order.id] != cid) {
+    if (cid != null &&
+        cid.isNotEmpty &&
+        _orderOwnerByOrderId[order.id] != cid) {
       _orderOwnerByOrderId[order.id] = cid;
       await _persistOrderOwners();
     }
@@ -563,10 +564,112 @@ class LocalSyncStore {
     return getCachedProducts();
   }
 
+  ({bool paymentsRemoved, bool ownersRemoved}) _pruneDeletedOrderChildren(
+    Set<String> deletedOrderIds,
+  ) {
+    bool paymentsRemoved = false;
+    final paymentKeysToRemove = _payments.entries
+        .where(
+          (entry) =>
+              deletedOrderIds.contains(entry.value.orderId) ||
+              (entry.value.isSynced == 1 &&
+                  !_orders.containsKey(entry.value.orderId)),
+        )
+        .map((entry) => entry.key)
+        .toList();
+    for (final key in paymentKeysToRemove) {
+      _payments.remove(key);
+      paymentsRemoved = true;
+    }
+
+    bool ownersRemoved = false;
+    for (final deletedId in deletedOrderIds) {
+      if (_orderOwnerByOrderId.remove(deletedId) != null) {
+        ownersRemoved = true;
+      }
+      if (_orderOwnerEmailByOrderId.remove(deletedId) != null) {
+        ownersRemoved = true;
+      }
+    }
+
+    return (paymentsRemoved: paymentsRemoved, ownersRemoved: ownersRemoved);
+  }
+
+  /// Removes a single synced (`is_synced == 1`) order and its local child items/payments
+  /// when a cloud delete event arrives; never removes unsynced (`is_synced == 0`) orders.
+  Future<bool> deleteSyncedOrderById(String orderId) async {
+    await ensureLoaded();
+    final cleanId = orderId.trim();
+    if (cleanId.isEmpty) return false;
+    final existing = _orders[cleanId];
+    if (existing == null || existing.isSynced == 0) return false;
+
+    _orders.remove(cleanId);
+    final pruned = _pruneDeletedOrderChildren({cleanId});
+    _emitStatus();
+    await _persistOrders();
+    if (pruned.paymentsRemoved) {
+      await _persistPayments();
+    }
+    if (pruned.ownersRemoved) {
+      await _persistOrderOwners();
+    }
+    return true;
+  }
+
+  /// Removes a single synced (`is_synced == 1`) `order_item` when a cloud delete event arrives.
+  Future<bool> deleteSyncedOrderItemById(
+    String itemId, {
+    String? orderId,
+  }) async {
+    await ensureLoaded();
+    final cleanItemId = itemId.trim();
+    if (cleanItemId.isEmpty) return false;
+
+    bool changed = false;
+    final targetIds = (orderId != null && orderId.trim().isNotEmpty)
+        ? [orderId.trim()]
+        : _orders.keys.toList();
+
+    for (final oid in targetIds) {
+      final order = _orders[oid];
+      if (order == null || order.isSynced == 0) continue;
+      final remaining = order.items
+          .where((item) => !(item.id == cleanItemId && item.isSynced == 1))
+          .toList();
+      if (remaining.length != order.items.length) {
+        _orders[oid] = order.copyWith(items: remaining);
+        changed = true;
+      }
+    }
+
+    if (changed) {
+      _emitStatus();
+      await _persistOrders();
+    }
+    return changed;
+  }
+
   Future<List<OrderModel>> mergeRemoteOrders(
     List<OrderModel> remoteOrders,
   ) async {
     await ensureLoaded();
+    final cloudIds = remoteOrders
+        .map((r) => r.id.trim())
+        .where((id) => id.isNotEmpty)
+        .toSet();
+
+    // 1. Delete local orders that were already synced (is_synced == 1)
+    //    and no longer exist in the latest Supabase cloudIds response.
+    final deletedOrderIds = <String>{};
+    _orders.removeWhere((id, localOrder) {
+      final shouldDelete = localOrder.isSynced == 1 && !cloudIds.contains(id);
+      if (shouldDelete) {
+        deletedOrderIds.add(id);
+      }
+      return shouldDelete;
+    });
+
     final dirtyOrders = <String, OrderModel>{
       for (final o in _orders.values)
         if (o.isSynced == 0) o.id: o,
@@ -575,7 +678,7 @@ class LocalSyncStore {
     for (final o in _orders.values) {
       final dirty = {
         for (final i in o.items)
-          if (i.isSynced == 0) i.id: i,
+          if (i.isSynced == 0 && !deletedOrderIds.contains(i.orderId)) i.id: i,
       };
       if (dirty.isNotEmpty) {
         dirtyItemsByOrder[o.id] = dirty;
@@ -585,6 +688,7 @@ class LocalSyncStore {
     final merged = <String, OrderModel>{};
     bool ownersChanged = false;
     for (final r in remoteOrders) {
+      if (r.id.trim().isEmpty) continue;
       final remoteCid = r.customerId?.trim();
       final preservedCustomerId = (remoteCid != null && remoteCid.isNotEmpty)
           ? remoteCid
@@ -598,19 +702,30 @@ class LocalSyncStore {
 
       if (dirtyOrders.containsKey(r.id)) {
         final dirty = dirtyOrders[r.id]!;
-        merged[r.id] = (dirty.customerId == null || dirty.customerId!.isEmpty) &&
+        merged[r.id] =
+            (dirty.customerId == null || dirty.customerId!.isEmpty) &&
                 preservedCustomerId != null
             ? dirty.copyWith(customerId: preservedCustomerId)
             : dirty;
         continue;
       }
+      final existingLocal = _orders[r.id];
       final dirtyItems = dirtyItemsByOrder[r.id];
-      final resolvedItems = r.items.map((remoteItem) {
-        if (dirtyItems != null && dirtyItems.containsKey(remoteItem.id)) {
-          return dirtyItems[remoteItem.id]!;
-        }
-        return remoteItem.copyWith(isSynced: 1);
-      }).toList();
+      final resolvedItems = r.items.isNotEmpty
+          ? r.items.map((remoteItem) {
+              if (dirtyItems != null && dirtyItems.containsKey(remoteItem.id)) {
+                return dirtyItems[remoteItem.id]!;
+              }
+              return remoteItem.copyWith(isSynced: 1);
+            }).toList()
+          : (existingLocal?.items
+                    .where(
+                      (i) =>
+                          !deletedOrderIds.contains(i.orderId) &&
+                          (i.orderId.isEmpty || i.orderId == r.id),
+                    )
+                    .toList() ??
+                const <OrderItemModel>[]);
       final localPay = getPaymentForOrder(r.id);
       merged[r.id] = r.copyWith(
         customerId: preservedCustomerId,
@@ -628,11 +743,19 @@ class LocalSyncStore {
     _orders
       ..clear()
       ..addAll(merged);
-    if (ownersChanged) {
+
+    // 2. Delete orphaned local order_items, payments & owner mappings for deleted orders
+    final pruned = _pruneDeletedOrderChildren(deletedOrderIds);
+    if (ownersChanged || pruned.ownersRemoved) {
       await _persistOrderOwners();
+    }
+    if (pruned.paymentsRemoved) {
+      await _persistPayments();
     }
     _emitStatus();
     await _persistOrders();
+
+    // 3. Re-read current local orders after cleanup
     return getCachedOrders();
   }
 

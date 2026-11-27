@@ -109,8 +109,14 @@ class StoreSettingsService extends ChangeNotifier {
     }
 
     final updatedRaw = map['updated_at']?.toString();
-    if (updatedRaw != null) {
-      _updatedAt = DateTime.tryParse(updatedRaw);
+    if (updatedRaw != null && updatedRaw.trim().isNotEmpty) {
+      var raw = updatedRaw.trim();
+      final hasTz = RegExp(
+        r'(Z|[+-]\d{2}(:?\d{2})?)$',
+        caseSensitive: false,
+      ).hasMatch(raw);
+      if (!hasTz) raw = '${raw.replaceFirst(' ', 'T')}Z';
+      _updatedAt = DateTime.tryParse(raw)?.toLocal();
     }
 
     if (preserveSyncedFlag) {
@@ -136,7 +142,7 @@ class StoreSettingsService extends ChangeNotifier {
           'tax_rate': _taxRate,
           'tax_label': _taxLabel,
           'is_synced': _isSynced,
-          'updated_at': (_updatedAt ?? DateTime.now()).toIso8601String(),
+          'updated_at': (_updatedAt ?? DateTime.now()).toUtc().toIso8601String(),
         }),
       );
     } catch (_) {}
@@ -216,7 +222,7 @@ class StoreSettingsService extends ChangeNotifier {
         'tax_rate': _taxRate,
         'tax_label': _taxLabel,
         if (isUuid) 'updated_by': actorId,
-        'updated_at': (_updatedAt ?? DateTime.now()).toIso8601String(),
+        'updated_at': (_updatedAt ?? DateTime.now()).toUtc().toIso8601String(),
       });
       _isSynced = 1;
       await _persistLocal();

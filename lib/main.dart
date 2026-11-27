@@ -23,8 +23,21 @@ void main() async {
   await SupabaseConfig.loadSavedConfig();
 
   // Initialize Supabase & Realtime connection
-  await SupabaseService.instance.initialize();
-  await StoreSettingsService.instance.load();
+  // Jangan biarkan jaringan lambat/tidak terjangkau memblokir frame pertama.
+  try {
+    await SupabaseService.instance
+        .initialize()
+        .timeout(const Duration(seconds: 8));
+  } catch (e) {
+    debugPrint('Init timeout/error: $e. Lanjut dalam mode fallback.');
+  }
+  try {
+    await StoreSettingsService.instance
+        .load()
+        .timeout(const Duration(seconds: 5));
+  } catch (e) {
+    debugPrint('Settings load timeout/error: $e');
+  }
 
   runApp(const CoffiApp());
 }

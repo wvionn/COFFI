@@ -72,71 +72,71 @@ class MenuProvider extends ChangeNotifier {
   }
 
   List<AddonModel> get _addonStore => _addons ??= [
-        const AddonModel(
-          id: 'addon_1',
-          name: 'Extra Shot',
-          group: 'TOPPING',
-          price: 5000,
-          imageUrl: 'assets/images/products/coffi_aren.png',
-          isActive: true,
-        ),
-        const AddonModel(
-          id: 'addon_2',
-          name: 'Oat Milk',
-          group: 'SUSU SUBSTITUSI',
-          price: 10000,
-          imageUrl: 'assets/images/products/matcha_latte.png',
-          isActive: true,
-        ),
-        const AddonModel(
-          id: 'addon_3',
-          name: 'Syrup Caramel',
-          group: 'FLAVOR',
-          price: 5000,
-          imageUrl: 'assets/images/products/cafe_latte.png',
-          isActive: true,
-        ),
-        const AddonModel(
-          id: 'addon_4',
-          name: 'Almond Milk',
-          group: 'SUSU SUBSTITUSI',
-          price: 10000,
-          imageUrl: 'assets/images/products/royal_thai_tea.png',
-          isActive: true,
-        ),
-        const AddonModel(
-          id: 'addon_5',
-          name: 'Syrup Vanilla',
-          group: 'FLAVOR',
-          price: 5000,
-          imageUrl: 'assets/images/products/cafe_latte.png',
-          isActive: true,
-        ),
-        const AddonModel(
-          id: 'addon_6',
-          name: 'Whipped Cream',
-          group: 'TOPPING',
-          price: 6000,
-          imageUrl: 'assets/images/products/dark_choco.png',
-          isActive: true,
-        ),
-        const AddonModel(
-          id: 'addon_7',
-          name: 'Ice / Hot',
-          group: 'TEMPERATURE',
-          price: 0,
-          imageUrl: 'assets/images/products/iced_americano.png',
-          isActive: true,
-        ),
-        const AddonModel(
-          id: 'addon_8',
-          name: 'Less / No Sugar',
-          group: 'SUGAR LEVEL',
-          price: 0,
-          imageUrl: 'assets/images/products/coffi_aren.png',
-          isActive: true,
-        ),
-      ];
+    const AddonModel(
+      id: 'addon_1',
+      name: 'Extra Shot',
+      group: 'TOPPING',
+      price: 5000,
+      imageUrl: 'assets/images/products/coffi_aren.png',
+      isActive: true,
+    ),
+    const AddonModel(
+      id: 'addon_2',
+      name: 'Oat Milk',
+      group: 'SUSU SUBSTITUSI',
+      price: 10000,
+      imageUrl: 'assets/images/products/matcha_latte.png',
+      isActive: true,
+    ),
+    const AddonModel(
+      id: 'addon_3',
+      name: 'Syrup Caramel',
+      group: 'FLAVOR',
+      price: 5000,
+      imageUrl: 'assets/images/products/cafe_latte.png',
+      isActive: true,
+    ),
+    const AddonModel(
+      id: 'addon_4',
+      name: 'Almond Milk',
+      group: 'SUSU SUBSTITUSI',
+      price: 10000,
+      imageUrl: 'assets/images/products/royal_thai_tea.png',
+      isActive: true,
+    ),
+    const AddonModel(
+      id: 'addon_5',
+      name: 'Syrup Vanilla',
+      group: 'FLAVOR',
+      price: 5000,
+      imageUrl: 'assets/images/products/cafe_latte.png',
+      isActive: true,
+    ),
+    const AddonModel(
+      id: 'addon_6',
+      name: 'Whipped Cream',
+      group: 'TOPPING',
+      price: 6000,
+      imageUrl: 'assets/images/products/dark_choco.png',
+      isActive: true,
+    ),
+    const AddonModel(
+      id: 'addon_7',
+      name: 'Ice / Hot',
+      group: 'TEMPERATURE',
+      price: 0,
+      imageUrl: 'assets/images/products/iced_americano.png',
+      isActive: true,
+    ),
+    const AddonModel(
+      id: 'addon_8',
+      name: 'Less / No Sugar',
+      group: 'SUGAR LEVEL',
+      price: 0,
+      imageUrl: 'assets/images/products/coffi_aren.png',
+      isActive: true,
+    ),
+  ];
 
   bool _isLoading = false;
 
@@ -164,10 +164,14 @@ class MenuProvider extends ChangeNotifier {
   List<ProductModel> get filteredProducts {
     return _products.where((product) {
       final matchesCategory =
-          _selectedCategoryId == null || product.categoryId == _selectedCategoryId;
-      final matchesSearch = _searchQuery.isEmpty ||
+          _selectedCategoryId == null ||
+          product.categoryId == _selectedCategoryId;
+      final matchesSearch =
+          _searchQuery.isEmpty ||
           product.name.toLowerCase().contains(_searchQuery.toLowerCase()) ||
-          (product.description?.toLowerCase().contains(_searchQuery.toLowerCase()) ??
+          (product.description?.toLowerCase().contains(
+                _searchQuery.toLowerCase(),
+              ) ??
               false);
       return matchesCategory && matchesSearch;
     }).toList();
@@ -350,6 +354,7 @@ class MenuProvider extends ChangeNotifier {
       actorName: actor?.fullName,
     );
     if (success) {
+      _products = await _service.fetchProducts();
       _stockMovements = await _service.fetchStockMovements();
       notifyListeners();
     }
@@ -386,6 +391,7 @@ class MenuProvider extends ChangeNotifier {
       actorName: actor?.fullName,
     );
     if (success) {
+      _products = await _service.fetchProducts();
       _stockMovements = await _service.fetchStockMovements();
       notifyListeners();
     }
@@ -393,7 +399,11 @@ class MenuProvider extends ChangeNotifier {
   }
 
   Future<void> refreshProducts() async {
-    await _service.syncPendingData();
+    try {
+      await _service.syncPendingData();
+    } catch (e) {
+      debugPrint('Notice refreshProducts syncPendingData: $e');
+    }
     _categories = await _service.fetchCategories();
     _products = await _service.fetchProducts();
     _stockMovements = await _service.fetchStockMovements();
@@ -401,11 +411,17 @@ class MenuProvider extends ChangeNotifier {
   }
 
   Future<int> syncPendingNow() async {
-    final count = await _service.syncPendingData();
-    _products = await _service.fetchProducts();
-    _stockMovements = await _service.fetchStockMovements();
-    notifyListeners();
-    return count;
+    try {
+      final count = await _service.syncPendingData(reportOfflineAsError: true);
+      _products = await _service.fetchProducts();
+      _stockMovements = await _service.fetchStockMovements();
+      notifyListeners();
+      return count;
+    } catch (e) {
+      debugPrint('Error syncPendingNow: $e');
+      notifyListeners();
+      return 0;
+    }
   }
 
   @override

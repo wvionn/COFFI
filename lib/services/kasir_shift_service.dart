@@ -6,6 +6,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:uuid/uuid.dart';
 import '../models/shift_model.dart';
 import 'auth_service.dart';
+import '../models/order_model.dart';
 import 'supabase_service.dart';
 
 class ShiftPettyCashEntry {
@@ -122,15 +123,18 @@ class KasirShiftService extends ChangeNotifier {
 
     final openedStr = decoded['opened_at']?.toString();
     _openedAt = openedStr != null
-        ? (DateTime.tryParse(openedStr) ?? DateTime.now())
+        ? OrderModel.parseTimestampToLocal(openedStr)
         : DateTime.now();
 
     final continuedStr = decoded['last_continued_at']?.toString();
-    _lastContinuedAt =
-        continuedStr != null ? DateTime.tryParse(continuedStr) : null;
+    _lastContinuedAt = continuedStr != null
+        ? OrderModel.parseTimestampToLocal(continuedStr)
+        : null;
 
     final closedStr = decoded['closed_at']?.toString();
-    _closedAt = closedStr != null ? DateTime.tryParse(closedStr) : null;
+    _closedAt = closedStr != null
+        ? OrderModel.parseTimestampToLocal(closedStr)
+        : null;
 
     _openingCash = (decoded['opening_cash'] as num?)?.toDouble() ?? 200000;
     _countedPhysicalCash =
@@ -178,9 +182,9 @@ class KasirShiftService extends ChangeNotifier {
         final prefs = await SharedPreferences.getInstance();
         final payload = {
           'id': _shiftId,
-          'opened_at': _openedAt.toIso8601String(),
-          'last_continued_at': _lastContinuedAt?.toIso8601String(),
-          'closed_at': _closedAt?.toIso8601String(),
+          'opened_at': _openedAt.toUtc().toIso8601String(),
+          'last_continued_at': _lastContinuedAt?.toUtc().toIso8601String(),
+          'closed_at': _closedAt?.toUtc().toIso8601String(),
           'opening_cash': _openingCash,
           'counted_physical_cash': _countedPhysicalCash,
           'cash_out': _cashOutEntries.map((e) => e.toJson()).toList(),
