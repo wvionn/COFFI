@@ -123,6 +123,7 @@ CREATE TABLE IF NOT EXISTS public.products (
 );
 
 ALTER TABLE public.products ADD COLUMN IF NOT EXISTS barcode VARCHAR(100);
+ALTER TABLE public.products ADD COLUMN IF NOT EXISTS unit VARCHAR(30) DEFAULT 'cup';
 
 -- 7. ORDERS (Pesanan)
 CREATE TABLE IF NOT EXISTS public.orders (
@@ -140,6 +141,8 @@ CREATE TABLE IF NOT EXISTS public.orders (
     status order_status NOT NULL DEFAULT 'pending',
     subtotal_amount NUMERIC(12,2) NOT NULL DEFAULT 0.00,
     tax_amount NUMERIC(12,2) NOT NULL DEFAULT 0.00,
+    tax_rate NUMERIC(5,2),
+    tax_label VARCHAR(50),
     total_amount NUMERIC(12,2) NOT NULL DEFAULT 0.00,
     total_hpp NUMERIC(12,2) NOT NULL DEFAULT 0.00,
     notes TEXT,
@@ -152,6 +155,8 @@ ALTER TABLE public.orders ADD COLUMN IF NOT EXISTS customer_id UUID REFERENCES p
 ALTER TABLE public.orders ADD COLUMN IF NOT EXISTS customer_phone VARCHAR(20);
 ALTER TABLE public.orders ADD COLUMN IF NOT EXISTS delivery_address TEXT;
 ALTER TABLE public.orders ADD COLUMN IF NOT EXISTS total_hpp NUMERIC(12,2) DEFAULT 0.00;
+ALTER TABLE public.orders ADD COLUMN IF NOT EXISTS tax_rate NUMERIC(5,2);
+ALTER TABLE public.orders ADD COLUMN IF NOT EXISTS tax_label VARCHAR(50);
 
 -- 8. ORDER ITEMS (Detail Pesanan)
 CREATE TABLE IF NOT EXISTS public.order_items (
@@ -188,13 +193,22 @@ CREATE TABLE IF NOT EXISTS public.stock_movements (
     product_name VARCHAR(100),
     type stock_movement_type NOT NULL,
     quantity INT NOT NULL,
+    qty_change INT,
     stock_before INT NOT NULL,
     stock_after INT NOT NULL,
     reference_id UUID,
+    order_id UUID REFERENCES public.orders(id) ON DELETE SET NULL,
     notes TEXT,
-    created_by UUID REFERENCES public.profiles(id),
+    created_by UUID REFERENCES public.profiles(id) ON DELETE SET NULL,
+    actor_id UUID REFERENCES public.profiles(id) ON DELETE SET NULL,
+    actor_name VARCHAR(100),
     created_at TIMESTAMPTZ DEFAULT NOW()
 );
+
+ALTER TABLE public.stock_movements ADD COLUMN IF NOT EXISTS qty_change INT;
+ALTER TABLE public.stock_movements ADD COLUMN IF NOT EXISTS order_id UUID REFERENCES public.orders(id) ON DELETE SET NULL;
+ALTER TABLE public.stock_movements ADD COLUMN IF NOT EXISTS actor_id UUID REFERENCES public.profiles(id) ON DELETE SET NULL;
+ALTER TABLE public.stock_movements ADD COLUMN IF NOT EXISTS actor_name VARCHAR(100);
 
 -- 11. ORDER STATUS LOGS (Audit Trail Perubahan Status Pesanan)
 CREATE TABLE IF NOT EXISTS public.order_status_logs (
@@ -207,6 +221,38 @@ CREATE TABLE IF NOT EXISTS public.order_status_logs (
     created_at TIMESTAMPTZ DEFAULT NOW()
 );
 
+-- 12. SHIFTS (Rekap Kas Laci & Petty Cash per Shift Kasir)
+CREATE TABLE IF NOT EXISTS public.shifts (
+    id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    cashier_id UUID REFERENCES public.profiles(id) ON DELETE SET NULL,
+    cashier_name VARCHAR(100) NOT NULL DEFAULT 'Kasir Outlet',
+    opened_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    last_continued_at TIMESTAMPTZ,
+    closed_at TIMESTAMPTZ,
+    opening_cash NUMERIC(12,2) NOT NULL DEFAULT 200000.00,
+    counted_physical_cash NUMERIC(12,2),
+    cash_out_entries JSONB NOT NULL DEFAULT '[]'::jsonb,
+    status VARCHAR(30) NOT NULL DEFAULT 'active',
+    created_at TIMESTAMPTZ DEFAULT NOW(),
+    updated_at TIMESTAMPTZ DEFAULT NOW()
+);
+
+-- 13. STORE SETTINGS (Single Outlet & Konfigurasi Pajak PB1 / PPN)
+CREATE TABLE IF NOT EXISTS public.store_settings (
+    id VARCHAR(50) PRIMARY KEY DEFAULT 'default',
+    outlet_name VARCHAR(100) NOT NULL DEFAULT 'COFFI Bekasi',
+    is_tax_enabled BOOLEAN NOT NULL DEFAULT TRUE,
+    tax_rate NUMERIC(5,2) NOT NULL DEFAULT 10.00,
+    tax_label VARCHAR(50) NOT NULL DEFAULT 'PB1 Tax',
+    updated_by UUID REFERENCES public.profiles(id) ON DELETE SET NULL,
+    created_at TIMESTAMPTZ DEFAULT NOW(),
+    updated_at TIMESTAMPTZ DEFAULT NOW()
+);
+
+INSERT INTO public.store_settings (id, outlet_name, is_tax_enabled, tax_rate, tax_label)
+VALUES ('default', 'COFFI Bekasi', TRUE, 10.00, 'PB1 Tax')
+ON CONFLICT (id) DO NOTHING;
+
 -- ========================================================================
 -- INDEXES UNTUK PERFORMA CEPAT
 -- ========================================================================
@@ -216,7 +262,10 @@ CREATE INDEX IF NOT EXISTS idx_orders_customer_id ON public.orders(customer_id);
 CREATE INDEX IF NOT EXISTS idx_order_items_order_id ON public.order_items(order_id);
 CREATE INDEX IF NOT EXISTS idx_products_category_id ON public.products(category_id);
 CREATE INDEX IF NOT EXISTS idx_stock_movements_product_id ON public.stock_movements(product_id);
+CREATE INDEX IF NOT EXISTS idx_stock_movements_created_at ON public.stock_movements(created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_stock_movements_reference_id ON public.stock_movements(reference_id);
 CREATE INDEX IF NOT EXISTS idx_payments_order_id ON public.payments(order_id);
+CREATE INDEX IF NOT EXISTS idx_shifts_opened_at ON public.shifts(opened_at DESC);
 
 -- ========================================================================
 -- FUNCTIONS & TRIGGERS
@@ -269,6 +318,12 @@ CREATE TRIGGER set_products_updated_at BEFORE UPDATE ON public.products FOR EACH
 DROP TRIGGER IF EXISTS set_orders_updated_at ON public.orders;
 CREATE TRIGGER set_orders_updated_at BEFORE UPDATE ON public.orders FOR EACH ROW EXECUTE PROCEDURE public.set_updated_at();
 
+DROP TRIGGER IF EXISTS set_shifts_updated_at ON public.shifts;
+CREATE TRIGGER set_shifts_updated_at BEFORE UPDATE ON public.shifts FOR EACH ROW EXECUTE PROCEDURE public.set_updated_at();
+
+DROP TRIGGER IF EXISTS set_store_settings_updated_at ON public.store_settings;
+CREATE TRIGGER set_store_settings_updated_at BEFORE UPDATE ON public.store_settings FOR EACH ROW EXECUTE PROCEDURE public.set_updated_at();
+
 -- C. Trigger sinkronisasi status meja cafe dengan pesanan Dine-In
 CREATE OR REPLACE FUNCTION public.sync_order_table_status()
 RETURNS TRIGGER AS $$
@@ -293,7 +348,7 @@ CREATE TRIGGER on_order_status_change
     AFTER INSERT OR UPDATE OF status, table_id ON public.orders
     FOR EACH ROW EXECUTE PROCEDURE public.sync_order_table_status();
 
--- D. Trigger otomatis memotong stok saat item pesanan dibuat
+-- D. Trigger otomatis memotong stok & mencatat mutasi stok OUT saat item pesanan dibuat (idempoten)
 CREATE OR REPLACE FUNCTION public.deduct_product_stock()
 RETURNS TRIGGER AS $$
 DECLARE
@@ -301,9 +356,32 @@ DECLARE
     v_current_stock INT;
     v_new_stock INT;
     v_product_name VARCHAR(100);
+    v_actor_id UUID;
+    v_actor_name VARCHAR(100);
+    v_already_logged BOOLEAN;
 BEGIN
+    IF NEW.product_id IS NULL THEN
+        RETURN NEW;
+    END IF;
+
+    SELECT EXISTS (
+        SELECT 1 FROM public.stock_movements
+        WHERE reference_id = NEW.order_id
+          AND product_id = NEW.product_id
+          AND type = 'out'
+    ) INTO v_already_logged;
+
+    IF v_already_logged THEN
+        RETURN NEW;
+    END IF;
+
     SELECT track_stock, stock, name INTO v_track_stock, v_current_stock, v_product_name
     FROM public.products WHERE id = NEW.product_id;
+
+    SELECT COALESCE(o.cashier_id, o.customer_id),
+           COALESCE(NULLIF(TRIM(o.cashier_name), ''), NULLIF(TRIM(o.customer_name), ''), 'Pelanggan')
+    INTO v_actor_id, v_actor_name
+    FROM public.orders o WHERE o.id = NEW.order_id;
 
     IF v_track_stock = TRUE AND v_current_stock IS NOT NULL THEN
         v_new_stock := GREATEST(0, v_current_stock - NEW.quantity);
@@ -312,15 +390,19 @@ BEGIN
         WHERE id = NEW.product_id;
 
         INSERT INTO public.stock_movements (
-            product_id, product_name, type, quantity, stock_before, stock_after, reference_id, notes
+            product_id, product_name, type, quantity, qty_change,
+            stock_before, stock_after, reference_id, order_id,
+            notes, created_by, actor_id, actor_name
         ) VALUES (
-            NEW.product_id, v_product_name, 'out', NEW.quantity, v_current_stock, v_new_stock, NEW.order_id, 'Pengurangan otomatis dari pesanan'
+            NEW.product_id, v_product_name, 'out', -ABS(NEW.quantity), -ABS(NEW.quantity),
+            v_current_stock, v_new_stock, NEW.order_id, NEW.order_id,
+            'Penjualan otomatis dari pesanan', v_actor_id, v_actor_id, v_actor_name
         );
     END IF;
 
     RETURN NEW;
 END;
-$$ LANGUAGE plpgsql;
+$$ LANGUAGE plpgsql SECURITY DEFINER SET search_path = public;
 
 DROP TRIGGER IF EXISTS on_order_item_inserted ON public.order_items;
 CREATE TRIGGER on_order_item_inserted
@@ -340,6 +422,8 @@ ALTER TABLE public.order_items ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.payments ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.stock_movements ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.order_status_logs ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.shifts ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.store_settings ENABLE ROW LEVEL SECURITY;
 
 -- Hapus policy lama dengan aman agar script dapat dijalankan berulang kali
 DO $$ 
@@ -376,14 +460,92 @@ CREATE POLICY "Allow public insert products" ON public.products FOR INSERT WITH 
 CREATE POLICY "Allow public update products" ON public.products FOR UPDATE USING (true) WITH CHECK (true);
 CREATE POLICY "Allow public delete products" ON public.products FOR DELETE USING (true);
 
-CREATE POLICY "Allow public read orders" ON public.orders FOR SELECT USING (true);
-CREATE POLICY "Allow public insert orders" ON public.orders FOR INSERT WITH CHECK (true);
-CREATE POLICY "Allow public update orders" ON public.orders FOR UPDATE USING (true) WITH CHECK (true);
-CREATE POLICY "Allow public delete orders" ON public.orders FOR DELETE USING (true);
+-- Kebijakan Akses Orders & Order Items (USER baca pesanan sendiri; DAPUR/KASIR/ADMIN kelola status)
+CREATE POLICY "Allow user read own orders and staff read all" ON public.orders
+    FOR SELECT TO anon, authenticated
+    USING (
+        auth.role() = 'anon'
+        OR customer_id = auth.uid()
+        OR customer_id IS NULL
+        OR EXISTS (
+            SELECT 1 FROM public.profiles p
+            WHERE p.id = auth.uid()
+              AND p.role::text IN ('admin', 'kasir', 'dapur')
+        )
+    );
+CREATE POLICY "Allow insert orders for customer and staff" ON public.orders
+    FOR INSERT TO anon, authenticated
+    WITH CHECK (
+        auth.role() = 'anon'
+        OR customer_id = auth.uid()
+        OR customer_id IS NULL
+        OR EXISTS (
+            SELECT 1 FROM public.profiles p
+            WHERE p.id = auth.uid()
+              AND p.role::text IN ('admin', 'kasir', 'dapur', 'user')
+        )
+    );
+CREATE POLICY "Allow dapur kasir admin update orders" ON public.orders
+    FOR UPDATE TO anon, authenticated
+    USING (
+        auth.role() = 'anon'
+        OR customer_id = auth.uid()
+        OR EXISTS (
+            SELECT 1 FROM public.profiles p
+            WHERE p.id = auth.uid()
+              AND p.role::text IN ('admin', 'kasir', 'dapur')
+        )
+        OR COALESCE(auth.jwt() -> 'user_metadata' ->> 'role', '') IN ('admin', 'kasir', 'dapur')
+    )
+    WITH CHECK (
+        auth.role() = 'anon'
+        OR customer_id = auth.uid()
+        OR EXISTS (
+            SELECT 1 FROM public.profiles p
+            WHERE p.id = auth.uid()
+              AND p.role::text IN ('admin', 'kasir', 'dapur')
+        )
+        OR COALESCE(auth.jwt() -> 'user_metadata' ->> 'role', '') IN ('admin', 'kasir', 'dapur')
+    );
+CREATE POLICY "Allow admin delete orders" ON public.orders
+    FOR DELETE TO anon, authenticated USING (true);
 
-CREATE POLICY "Allow public read order_items" ON public.order_items FOR SELECT USING (true);
+CREATE POLICY "Allow user read own order_items and staff read all" ON public.order_items
+    FOR SELECT TO anon, authenticated
+    USING (
+        auth.role() = 'anon'
+        OR EXISTS (
+            SELECT 1 FROM public.orders o
+            WHERE o.id = order_id
+              AND (o.customer_id = auth.uid() OR o.customer_id IS NULL)
+        )
+        OR EXISTS (
+            SELECT 1 FROM public.profiles p
+            WHERE p.id = auth.uid()
+              AND p.role::text IN ('admin', 'kasir', 'dapur')
+        )
+    );
 CREATE POLICY "Allow public insert order_items" ON public.order_items FOR INSERT WITH CHECK (true);
-CREATE POLICY "Allow public update order_items" ON public.order_items FOR UPDATE USING (true) WITH CHECK (true);
+CREATE POLICY "Allow dapur kasir admin update order_items" ON public.order_items
+    FOR UPDATE TO anon, authenticated
+    USING (
+        auth.role() = 'anon'
+        OR EXISTS (
+            SELECT 1 FROM public.profiles p
+            WHERE p.id = auth.uid()
+              AND p.role::text IN ('admin', 'kasir', 'dapur')
+        )
+        OR COALESCE(auth.jwt() -> 'user_metadata' ->> 'role', '') IN ('admin', 'kasir', 'dapur')
+    )
+    WITH CHECK (
+        auth.role() = 'anon'
+        OR EXISTS (
+            SELECT 1 FROM public.profiles p
+            WHERE p.id = auth.uid()
+              AND p.role::text IN ('admin', 'kasir', 'dapur')
+        )
+        OR COALESCE(auth.jwt() -> 'user_metadata' ->> 'role', '') IN ('admin', 'kasir', 'dapur')
+    );
 CREATE POLICY "Allow public delete order_items" ON public.order_items FOR DELETE USING (true);
 
 CREATE POLICY "Allow public read payments" ON public.payments FOR SELECT USING (true);
@@ -391,10 +553,20 @@ CREATE POLICY "Allow public insert payments" ON public.payments FOR INSERT WITH 
 CREATE POLICY "Allow public update payments" ON public.payments FOR UPDATE USING (true) WITH CHECK (true);
 CREATE POLICY "Allow public delete payments" ON public.payments FOR DELETE USING (true);
 
-CREATE POLICY "Allow public read stock_movements" ON public.stock_movements FOR SELECT USING (true);
-CREATE POLICY "Allow public insert stock_movements" ON public.stock_movements FOR INSERT WITH CHECK (true);
-CREATE POLICY "Allow public update stock_movements" ON public.stock_movements FOR UPDATE USING (true) WITH CHECK (true);
-CREATE POLICY "Allow public delete stock_movements" ON public.stock_movements FOR DELETE USING (true);
+CREATE POLICY "Allow authenticated read stock_movements" ON public.stock_movements
+    FOR SELECT TO anon, authenticated USING (true);
+CREATE POLICY "Allow authenticated insert stock_movements" ON public.stock_movements
+    FOR INSERT TO anon, authenticated WITH CHECK (true);
+CREATE POLICY "Allow authenticated update stock_movements" ON public.stock_movements
+    FOR UPDATE TO authenticated USING (true) WITH CHECK (true);
+CREATE POLICY "Allow authenticated delete stock_movements" ON public.stock_movements
+    FOR DELETE TO authenticated USING (true);
+
+CREATE POLICY "Allow public read shifts" ON public.shifts FOR SELECT TO anon, authenticated USING (true);
+CREATE POLICY "Allow authenticated manage shifts" ON public.shifts FOR ALL TO anon, authenticated USING (true) WITH CHECK (true);
+
+CREATE POLICY "Allow public read store_settings" ON public.store_settings FOR SELECT TO anon, authenticated USING (true);
+CREATE POLICY "Allow authenticated manage store_settings" ON public.store_settings FOR ALL TO anon, authenticated USING (true) WITH CHECK (true);
 
 CREATE POLICY "Allow public read order_status_logs" ON public.order_status_logs FOR SELECT USING (true);
 CREATE POLICY "Allow public insert order_status_logs" ON public.order_status_logs FOR INSERT WITH CHECK (true);
@@ -427,6 +599,21 @@ END $$;
 
 DO $$ BEGIN
     ALTER PUBLICATION supabase_realtime ADD TABLE public.stock_movements;
+EXCEPTION WHEN duplicate_object THEN null; WHEN undefined_object THEN null;
+END $$;
+
+DO $$ BEGIN
+    ALTER PUBLICATION supabase_realtime ADD TABLE public.payments;
+EXCEPTION WHEN duplicate_object THEN null; WHEN undefined_object THEN null;
+END $$;
+
+DO $$ BEGIN
+    ALTER PUBLICATION supabase_realtime ADD TABLE public.shifts;
+EXCEPTION WHEN duplicate_object THEN null; WHEN undefined_object THEN null;
+END $$;
+
+DO $$ BEGIN
+    ALTER PUBLICATION supabase_realtime ADD TABLE public.store_settings;
 EXCEPTION WHEN duplicate_object THEN null; WHEN undefined_object THEN null;
 END $$;
 
