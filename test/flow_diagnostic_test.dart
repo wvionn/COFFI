@@ -648,10 +648,19 @@ void main() {
         await tester.pump(const Duration(milliseconds: 500));
 
         expect(find.text('Profil Saya'), findsOneWidget);
-        expect(find.text('COFFI STAMP CARD'), findsOneWidget);
-        expect(find.text('Keluar Sesi'), findsOneWidget);
+        expect(find.text('COFFI Rewards Member'), findsNothing);
+        expect(find.text('AKTIVITAS SAYA'), findsOneWidget);
+        expect(find.text('PENGATURAN & BANTUAN'), findsOneWidget);
+        expect(find.text('AKSI AKUN'), findsOneWidget);
+        expect(find.text('COFFI App • Versi 1.0.0'), findsOneWidget);
 
-        await tester.tap(find.text('Keluar Sesi'));
+        await tester.ensureVisible(find.text('Keluar Akun'));
+        await tester.tap(find.text('Keluar Akun'));
+        await tester.pumpAndSettle();
+
+        // Confirmation dialog appears before logout
+        expect(find.text('Apakah Anda yakin ingin keluar dari akun ini?'), findsOneWidget);
+        await tester.tap(find.text('Keluar'));
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 500));
 

@@ -26,6 +26,7 @@ import 'package:coffi/views/customer/widgets/customer_bottom_nav.dart';
 import 'package:coffi/views/customer/widgets/banner.dart';
 import 'package:coffi/views/admin/admin_main_screen.dart';
 import 'package:coffi/views/admin/tabs/admin_settings_tab.dart';
+import 'package:coffi/views/admin/widgets/pending_sync_banner.dart';
 import 'package:coffi/views/auth/login_screen.dart';
 import 'package:coffi/views/auth/register_screen.dart';
 import 'package:coffi/views/auth/welcome_screen.dart';
@@ -195,6 +196,42 @@ void main() {
       tester.view.devicePixelRatio = 3.0;
       addTearDown(tester.view.resetPhysicalSize);
       addTearDown(tester.view.resetDevicePixelRatio);
+
+      LocalSyncStore.instance.resetForTest();
+      SupabaseService.instance.resetOrdersForTest();
+      addTearDown(() {
+        LocalSyncStore.instance.resetForTest();
+        SupabaseService.instance.resetOrdersForTest();
+      });
+      await LocalSyncStore.instance.upsertOrder(
+        OrderModel(
+          id: '00000000-0000-4000-8000-000000000301',
+          invoiceNumber: 'INV/20261127/0301',
+          orderType: 'takeaway',
+          customerName: 'Pelanggan Riwayat',
+          status: OrderStatuses.completed,
+          subtotalAmount: 22000,
+          taxAmount: 2200,
+          totalAmount: 24200,
+          totalHpp: 10500,
+          createdAt: DateTime.now().subtract(const Duration(minutes: 15)),
+          paymentMethod: 'qris',
+          items: [
+            OrderItemModel(
+              id: 'item-admin-hist-1',
+              orderId: '00000000-0000-4000-8000-000000000301',
+              productId: 'p1',
+              productName: 'COFFI Aren',
+              quantity: 1,
+              unitPrice: 22000,
+              hpp: 10500,
+              subtotal: 22000,
+              isCompleted: true,
+            ),
+          ],
+        ),
+        isSynced: 1,
+      );
 
       await tester.pumpWidget(createTestApp(const AdminMainScreen()));
       await tester.pump();
@@ -1069,6 +1106,7 @@ void main() {
 
       await tester.pumpWidget(
         MultiProvider(
+          key: const ValueKey('customer_orders_tab_pull_sync_test'),
           providers: [
             ChangeNotifierProvider.value(value: auth),
             ChangeNotifierProvider(create: (_) => TableProvider()),
@@ -1929,7 +1967,11 @@ void main() {
       addTearDown(tester.view.resetDevicePixelRatio);
 
       LocalSyncStore.instance.resetForTest();
-      addTearDown(LocalSyncStore.instance.resetForTest);
+      SupabaseService.instance.resetOrdersForTest();
+      addTearDown(() {
+        LocalSyncStore.instance.resetForTest();
+        SupabaseService.instance.resetOrdersForTest();
+      });
 
       final auth = AuthProvider();
       final orderProvider = OrderProvider();
@@ -2005,6 +2047,7 @@ void main() {
 
       await tester.pumpWidget(
         MultiProvider(
+          key: const ValueKey('customer_orders_tab_pull_sync_test'),
           providers: [
             ChangeNotifierProvider.value(value: auth),
             ChangeNotifierProvider(create: (_) => TableProvider()),
@@ -2038,7 +2081,11 @@ void main() {
       addTearDown(tester.view.resetDevicePixelRatio);
 
       LocalSyncStore.instance.resetForTest();
-      addTearDown(LocalSyncStore.instance.resetForTest);
+      SupabaseService.instance.resetOrdersForTest();
+      addTearDown(() {
+        LocalSyncStore.instance.resetForTest();
+        SupabaseService.instance.resetOrdersForTest();
+      });
 
       // Seed an order directly into LocalSyncStore (simulating Supabase-pulled row NOT in _demoOrders)
       final pulledOrder = OrderModel(
@@ -2152,6 +2199,1170 @@ void main() {
       );
       final snack = tester.widget<SnackBar>(find.byType(SnackBar));
       expect(snack.backgroundColor, AppColors.berryRed);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'Refactored CustomerProfileTab hides member badge and (Pelanggan), shows live Mini Stats Bar, grouped menus, interactive modals, version footer above nav, and Logout confirmation on 360dp',
+    (WidgetTester tester) async {
+      tester.view.physicalSize = const Size(360 * 3, 760 * 3);
+      tester.view.devicePixelRatio = 3.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      LocalSyncStore.instance.resetForTest();
+      SupabaseService.instance.resetOrdersForTest();
+      addTearDown(() {
+        LocalSyncStore.instance.resetForTest();
+        SupabaseService.instance.resetOrdersForTest();
+      });
+
+      final auth = AuthProvider();
+      await auth.loginWithEmail('user@coffi.com', '123456');
+      addTearDown(
+        () => auth.updateProfile(
+          fullName: 'Aviona (Pelanggan)',
+          phone: '081298765432',
+        ),
+      );
+
+      final menu = MenuProvider();
+      final orderProvider = OrderProvider();
+      await tester.pump();
+      await menu.toggleFavorite('p1');
+      await orderProvider.checkout(
+        orderType: 'takeaway',
+        customerId: auth.currentProfile?.id,
+        customerName: 'Aviona',
+        items: [
+          OrderItemModel(
+            id: 'item-prof-1',
+            orderId: '',
+            productId: 'p1',
+            productName: 'COFFI Aren',
+            quantity: 1,
+            unitPrice: 22000,
+            subtotal: 22000,
+          ),
+        ],
+        paymentMethod: 'qris',
+        amountPaid: 24200,
+        changeAmount: 0,
+        initialStatus: OrderStatuses.waitingValidation,
+      );
+
+      await tester.pumpWidget(
+        MultiProvider(
+          providers: [
+            ChangeNotifierProvider.value(value: auth),
+            ChangeNotifierProvider(create: (_) => TableProvider()),
+            ChangeNotifierProvider.value(value: menu),
+            ChangeNotifierProvider(create: (_) => CartProvider()),
+            ChangeNotifierProvider.value(value: orderProvider),
+            ChangeNotifierProvider(create: (_) => AdminDashboardProvider()),
+          ],
+          child: MaterialApp(
+            theme: AppTheme.lightTheme,
+            home: const CustomerMainScreen(initialTab: 4),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final expectedOrderCount = orderProvider
+          .getCustomerOrders(
+            customerId: auth.currentProfile?.id,
+            customerName: auth.currentProfile?.fullName,
+            customerEmail: auth.currentProfile?.email,
+          )
+          .length;
+
+      // 1. Clean identity & Mini Stats Bar (no COFFI Rewards Member, no (Pelanggan))
+      expect(find.text('COFFI Rewards Member'), findsNothing);
+      expect(find.text('COFFI STAMP CARD'), findsNothing);
+      expect(find.textContaining('(Pelanggan)'), findsNothing);
+      expect(find.text('Aviona'), findsOneWidget);
+      expect(expectedOrderCount, greaterThanOrEqualTo(1));
+      expect(find.text('$expectedOrderCount Pesanan'), findsOneWidget);
+      expect(find.text('Total Pesanan'), findsOneWidget);
+      expect(find.text('1 Menu'), findsOneWidget);
+
+      // 2. Grouped sections & version footer above floating BottomNav
+      expect(find.text('AKTIVITAS SAYA'), findsOneWidget);
+      expect(find.text('PENGATURAN & BANTUAN'), findsOneWidget);
+      expect(find.text('AKSI AKUN'), findsOneWidget);
+
+      await tester.scrollUntilVisible(
+        find.text('COFFI App • Versi 1.0.0'),
+        180,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.pumpAndSettle();
+      final footerRect = tester.getRect(find.text('COFFI App • Versi 1.0.0'));
+      final navDockRect = tester.getRect(find.byType(CustomerBottomNav));
+      expect(footerRect.bottom, lessThan(navDockRect.top - 4));
+
+      // 3. Edit Profil icon -> update name & phone
+      await tester.scrollUntilVisible(
+        find.byKey(const ValueKey('profile_card_edit_button')),
+        -180,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.tap(find.byKey(const ValueKey('profile_card_edit_button')));
+      await tester.pumpAndSettle();
+      await tester.enterText(
+        find.byKey(const ValueKey('edit_profile_name_field')),
+        'Aviona Sari',
+      );
+      await tester.enterText(
+        find.byKey(const ValueKey('edit_profile_phone_field')),
+        '081900001111',
+      );
+      await tester.tap(find.text('Simpan Perubahan'));
+      await tester.pumpAndSettle();
+      expect(find.text('Aviona Sari'), findsOneWidget);
+      expect(find.text('081900001111'), findsOneWidget);
+
+      // 4. Ubah Kata Sandi sheet
+      await tester.ensureVisible(find.text('Ubah Kata Sandi'));
+      await tester.tap(find.text('Ubah Kata Sandi'));
+      await tester.pumpAndSettle();
+      await tester.enterText(
+        find.byKey(const ValueKey('change_pw_current_field')),
+        '123456',
+      );
+      await tester.enterText(
+        find.byKey(const ValueKey('change_pw_new_field')),
+        'baru1234',
+      );
+      await tester.enterText(
+        find.byKey(const ValueKey('change_pw_confirm_field')),
+        'baru1234',
+      );
+      await tester.tap(find.text('Simpan Kata Sandi'));
+      await tester.pumpAndSettle();
+      expect(find.text('Kata sandi berhasil diperbarui!'), findsOneWidget);
+
+      // 5. Lokasi & Jam Buka Cafe sheet
+      await tester.ensureVisible(find.text('Lokasi & Jam Buka Cafe'));
+      await tester.tap(find.text('Lokasi & Jam Buka Cafe'));
+      await tester.pumpAndSettle();
+      expect(find.text('COFFI Bekasi'), findsOneWidget);
+      expect(find.textContaining('08:00 - 22:00 WIB'), findsWidgets);
+      expect(find.textContaining('Hubungi WhatsApp'), findsOneWidget);
+      await tester.tap(find.byIcon(Icons.close_rounded));
+      await tester.pumpAndSettle();
+
+      // 6. Menu Favorit sheet
+      await tester.ensureVisible(find.text('Menu Favorit').last);
+      await tester.tap(find.text('Menu Favorit').last);
+      await tester.pumpAndSettle();
+      expect(find.text('Menu Favorit Saya'), findsOneWidget);
+      expect(find.text('COFFI Aren'), findsOneWidget);
+      await tester.tap(find.byIcon(Icons.close_rounded));
+      await tester.pumpAndSettle();
+
+      // 7. Riwayat Pesanan navigates directly to Tab 3 (Status & Riwayat Pesanan)
+      await tester.ensureVisible(find.text('Riwayat Pesanan'));
+      await tester.tap(find.text('Riwayat Pesanan'));
+      await tester.pumpAndSettle();
+      expect(find.text('Status & Riwayat Pesanan'), findsOneWidget);
+
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'OrderModel normalizes naive UTC timestamps to local without negative KDS timer and preserves order_items across partial remote updates and status transitions',
+    (WidgetTester tester) async {
+      tester.view.physicalSize = const Size(360 * 3, 760 * 3);
+      tester.view.devicePixelRatio = 3.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      LocalSyncStore.instance.resetForTest();
+      SupabaseService.instance.resetOrdersForTest();
+      addTearDown(() {
+        LocalSyncStore.instance.resetForTest();
+        SupabaseService.instance.resetOrdersForTest();
+      });
+
+      // 1. Naive UTC string (no trailing 'Z') must be treated as UTC and converted to local
+      final fiveMinsAgoUtcNoZ = DateTime.now()
+          .toUtc()
+          .subtract(const Duration(minutes: 5, seconds: 10))
+          .toIso8601String()
+          .replaceFirst('Z', '');
+      final parsedUtcOrder = OrderModel.fromMap({
+        'id': 'ord-utc-1',
+        'invoice_number': 'INV/20261127/0099',
+        'status': OrderStatuses.pending,
+        'subtotal_amount': 44000,
+        'total_amount': 48400,
+        'created_at': fiveMinsAgoUtcNoZ,
+        // PostgREST embedded relation key `order_items`
+        'order_items': [
+          {
+            'id': 'oi-utc-1',
+            'order_id': 'ord-utc-1',
+            'product_name': 'COFFI Aren',
+            'quantity': 2,
+            'unit_price': 22000,
+            'subtotal': 44000,
+          },
+        ],
+      });
+      expect(parsedUtcOrder.createdAt.isUtc, isFalse);
+      expect(parsedUtcOrder.elapsedMinutes, inInclusiveRange(4, 6));
+      expect(parsedUtcOrder.elapsedTimeString.startsWith('-'), isFalse);
+      expect(parsedUtcOrder.items.length, 1);
+      expect(parsedUtcOrder.items.first.productName, 'COFFI Aren');
+      // Serialization always emits explicit UTC with trailing 'Z'
+      expect(
+        (parsedUtcOrder.toMap()['created_at'] as String).endsWith('Z'),
+        isTrue,
+      );
+
+      // 2. Legacy future timestamp (+7h bug in old rows) must clamp timer safely to 00:00 (never -401:02)
+      final futureSkewedOrder = OrderModel(
+        id: '00000000-0000-4000-8000-000000000098',
+        invoiceNumber: 'INV/20261127/0098',
+        queueNumber: 98,
+        customerName: 'Aviona',
+        status: OrderStatuses.pending,
+        subtotalAmount: 25000,
+        taxAmount: 2500,
+        totalAmount: 27500,
+        createdAt: DateTime.now().add(const Duration(minutes: 401)),
+        isSynced: 1,
+        items: [
+          OrderItemModel(
+            id: 'oi-skew-1',
+            orderId: '00000000-0000-4000-8000-000000000098',
+            productId: 'p_croissant',
+            productName: 'Almond Croissant',
+            quantity: 1,
+            unitPrice: 25000,
+            subtotal: 25000,
+          ),
+        ],
+      );
+      expect(futureSkewedOrder.elapsedMinutes, 0);
+      expect(futureSkewedOrder.elapsedTimeString, '00:00');
+
+      // 3. Partial remote pull/Realtime update with empty items must NEVER wipe cached items (no '0 Menu')
+      await LocalSyncStore.instance.upsertOrder(
+        futureSkewedOrder,
+        isSynced: 1,
+      );
+      final merged = await LocalSyncStore.instance.mergeRemoteOrders([
+        futureSkewedOrder.copyWith(
+          status: OrderStatuses.processing,
+          items: const [],
+          isSynced: 1,
+        ),
+      ]);
+      final preserved = merged.firstWhere((o) => o.id == futureSkewedOrder.id);
+      expect(preserved.items.length, 1);
+      expect(preserved.items.first.productName, 'Almond Croissant');
+
+      // 4. Verify DapurKdsScreen renders non-negative '00:00' timer and preserves '1 Menu' after status update
+      await LocalSyncStore.instance.upsertOrder(
+        futureSkewedOrder.copyWith(status: OrderStatuses.pending, isSynced: 1),
+        isSynced: 1,
+      );
+      final auth = AuthProvider();
+      await auth.loginWithEmail('dapur@coffi.com', '123456');
+      final orderProvider = OrderProvider();
+      await orderProvider.refreshOrders();
+
+      await tester.pumpWidget(
+        MultiProvider(
+          providers: [
+            ChangeNotifierProvider.value(value: auth),
+            ChangeNotifierProvider(create: (_) => TableProvider()),
+            ChangeNotifierProvider(create: (_) => MenuProvider()),
+            ChangeNotifierProvider(create: (_) => CartProvider()),
+            ChangeNotifierProvider.value(value: orderProvider),
+            ChangeNotifierProvider(create: (_) => AdminDashboardProvider()),
+          ],
+          child: MaterialApp(
+            theme: AppTheme.lightTheme,
+            home: const DapurKdsScreen(key: ValueKey('kds_timer_items_check')),
+          ),
+        ),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+
+      expect(find.text('#98'), findsOneWidget);
+      expect(find.text('00:00'), findsOneWidget);
+      expect(find.textContaining('-401'), findsNothing);
+      expect(find.text('0 Menu'), findsNothing);
+      expect(find.text('1x Almond Croissant'), findsOneWidget);
+
+      await tester.ensureVisible(find.text('TERIMA & MULAI PROSES').first);
+      await tester.tap(find.text('TERIMA & MULAI PROSES').first);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+
+      await tester.tap(find.textContaining('PROSES ('));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.text('#98'), findsOneWidget);
+      expect(find.text('0 Menu'), findsNothing);
+      expect(find.text('1 Menu'), findsWidgets);
+      expect(find.text('1x Almond Croissant'), findsOneWidget);
+      expect(find.text('00:00'), findsOneWidget);
+      final updatedInProvider = orderProvider.inProgressKitchenOrders
+          .firstWhere((o) => o.id == futureSkewedOrder.id);
+      expect(updatedInProvider.items.length, 1);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  test(
+    'StockMovementModel, ShiftRecordModel, PaymentModel serialize UTC ISO8601 (ending Z), parse naive UTC to local, and OrderProvider matches legacy null-customer_id orders by normalized customer_name',
+    () async {
+      LocalSyncStore.instance.resetForTest();
+      final now = DateTime.now();
+
+      // 1. All Supabase model timestamps must emit explicit UTC ending with 'Z'
+      final mov = StockMovementModel(
+        id: 'sm-utc-1',
+        productId: 'p1',
+        productName: 'COFFI Aren',
+        type: 'out',
+        quantity: -1,
+        stockBefore: 10,
+        stockAfter: 9,
+        createdAt: now,
+      );
+      expect((mov.toMap()['created_at'] as String).endsWith('Z'), isTrue);
+      expect(
+        (mov.toAltSupabaseMap()['created_at'] as String).endsWith('Z'),
+        isTrue,
+      );
+
+      final shift = ShiftRecordModel(
+        id: 'sh-utc-1',
+        cashierName: 'Siti Rahma',
+        openedAt: now.subtract(const Duration(hours: 2)),
+        openingCash: 200000,
+        updatedAt: now,
+      );
+      final shiftMap = shift.toMap(validCashierUuid: false);
+      expect((shiftMap['opened_at'] as String).endsWith('Z'), isTrue);
+      expect((shiftMap['updated_at'] as String).endsWith('Z'), isTrue);
+
+      final pay = PaymentModel(
+        id: 'pay-utc-1',
+        orderId: 'ord-1',
+        paymentMethod: 'qris',
+        amountPaid: 22000,
+        paidAt: now,
+      );
+      expect((pay.toMap()['paid_at'] as String).endsWith('Z'), isTrue);
+
+      // Parse naive UTC string without 'Z' back to local DateTime cleanly
+      final naiveUtc = now.toUtc().toIso8601String().replaceFirst('Z', '');
+      final parsedMov = StockMovementModel.fromMap({
+        'id': 'sm-utc-2',
+        'product_id': 'p1',
+        'type': 'in',
+        'quantity': 5,
+        'stock_before': 5,
+        'stock_after': 10,
+        'created_at': naiveUtc,
+      });
+      expect(parsedMov.createdAt.isUtc, isFalse);
+
+      // 2. Legacy Supabase row with customer_id: null matches logged-in user by sanitized customer_name
+      final legacyOrder = OrderModel(
+        id: '00000000-0000-4000-8000-000000000777',
+        invoiceNumber: 'INV/20261127/0777',
+        customerId: null,
+        customerName: 'Aviona',
+        status: OrderStatuses.waitingValidation,
+        subtotalAmount: 22000,
+        totalAmount: 22000,
+        createdAt: now,
+        isSynced: 1,
+      );
+      await LocalSyncStore.instance.upsertOrder(legacyOrder, isSynced: 1);
+
+      final provider = OrderProvider();
+      await provider.refreshOrders(
+        customerId: 'user_1',
+        customerName: 'Aviona (Pelanggan)',
+      );
+      final matched = provider.getCustomerOrders(
+        customerId: 'user_1',
+        customerName: 'Aviona (Pelanggan)',
+        customerEmail: 'user@coffi.com',
+      );
+      expect(matched.any((o) => o.id == legacyOrder.id), isTrue);
+      LocalSyncStore.instance.resetForTest();
+    },
+  );
+
+  test(
+    'Restock preserves is_synced=0 across pull merges, avoids stuck Sync, and avoids cup default for food',
+    () async {
+      LocalSyncStore.instance.resetForTest();
+      final svc = SupabaseService.instance;
+      await svc.initialize();
+
+      // 1. Neutral fallback 'pcs' instead of 'cup', and French Fries BBQ uses 'porsi'
+      final genericFood = ProductModel.fromMap({
+        'id': 'prod-generic-1',
+        'name': 'Potato Wedges',
+        'price': 19000,
+        'stock': 8,
+      });
+      expect(genericFood.displayUnit, 'pcs');
+
+      final initialProducts = await svc.fetchProducts();
+      final friesBefore = initialProducts.firstWhere((p) => p.id == 'p7');
+      expect(friesBefore.name, 'French Fries BBQ');
+      expect(friesBefore.displayUnit, 'porsi');
+
+      // 2. Restock +5 marks local product & stock_movement as is_synced = 0
+      final restocked = await svc.restockProduct(
+        productId: friesBefore.id,
+        addQuantity: 5,
+        buyCost: 35000,
+        notes: 'Tambah stok dapur',
+        currentStock: friesBefore.stock,
+        productName: friesBefore.name,
+      );
+      expect(restocked, isTrue);
+
+      final expectedAfter = friesBefore.stock + 5;
+      final unsyncedProd = LocalSyncStore.instance.getProductById(
+        friesBefore.id,
+      );
+      expect(unsyncedProd?.stock, expectedAfter);
+      expect(unsyncedProd?.isSynced, 0);
+      expect(
+        LocalSyncStore.instance.getUnsyncedStockMovements().any(
+          (m) => m.productId == friesBefore.id && m.quantity == 5 && m.isSynced == 0,
+        ),
+        isTrue,
+      );
+
+      // 3. Simulated pull merge from stale cloud stock MUST NOT overwrite local is_synced = 0 (+5)
+      final mergedProducts = await LocalSyncStore.instance.mergeRemoteProducts([
+        friesBefore.copyWith(stock: 4, isSynced: 1),
+      ]);
+      final preservedFries = mergedProducts.firstWhere((p) => p.id == 'p7');
+      expect(preservedFries.stock, expectedAfter);
+      expect(preservedFries.isSynced, 0);
+
+      final mergedMovements =
+          await LocalSyncStore.instance.mergeRemoteStockMovements(const []);
+      expect(
+        mergedMovements.any(
+          (m) =>
+              m.productId == friesBefore.id &&
+              m.quantity == 5 &&
+              m.stockAfter == expectedAfter &&
+              m.isSynced == 0,
+        ),
+        isTrue,
+      );
+
+      // 4. Attempting manual sync while offline sets concise error (never stuck isSyncing)
+      await svc.syncPendingData(reportOfflineAsError: true);
+      final snapAfterFail = LocalSyncStore.instance.statusNotifier.value;
+      expect(snapAfterFail.isSyncing, isFalse);
+      expect(snapAfterFail.hasPending, isTrue);
+      expect(snapAfterFail.lastError, isNotNull);
+
+      LocalSyncStore.instance.resetForTest();
+    },
+  );
+
+  testWidgets(
+    'PendingSyncBanner transitions cleanly across Sync -> Syncing... -> Coba Lagi -> hidden when synced',
+    (WidgetTester tester) async {
+      var retried = false;
+      Widget wrap(SyncStatusSnapshot snap) {
+        return MaterialApp(
+          home: Scaffold(
+            body: PendingSyncBanner(
+              syncStatus: snap,
+              onSyncNow: () {
+                retried = true;
+              },
+            ),
+          ),
+        );
+      }
+
+      // 1. Queued state (is_synced = 0, idle)
+      await tester.pumpWidget(
+        wrap(
+          const SyncStatusSnapshot(
+            pendingStockMovements: 6,
+            isSyncing: false,
+          ),
+        ),
+      );
+      expect(
+        find.text('6 mutasi/stok menunggu sinkronisasi ke cloud'),
+        findsOneWidget,
+      );
+      expect(find.text('Sync'), findsOneWidget);
+
+      // 2. Active push state
+      await tester.pumpWidget(
+        wrap(
+          const SyncStatusSnapshot(
+            pendingStockMovements: 6,
+            isSyncing: true,
+          ),
+        ),
+      );
+      expect(find.text('Syncing...'), findsOneWidget);
+
+      // 3. Error / timeout state -> shows error & Coba Lagi button
+      await tester.pumpWidget(
+        wrap(
+          const SyncStatusSnapshot(
+            pendingStockMovements: 6,
+            isSyncing: false,
+            lastError: 'Ditolak RLS [42501]: permission denied',
+          ),
+        ),
+      );
+      expect(find.text('Coba Lagi'), findsOneWidget);
+      expect(
+        find.textContaining('Ditolak RLS [42501]'),
+        findsOneWidget,
+      );
+      await tester.tap(find.text('Coba Lagi'));
+      await tester.pump();
+      expect(retried, isTrue);
+
+      // 4. All records synced -> banner hides completely
+      await tester.pumpWidget(wrap(const SyncStatusSnapshot()));
+      expect(
+        find.textContaining('menunggu sinkronisasi ke cloud'),
+        findsNothing,
+      );
+    },
+  );
+
+  testWidgets(
+    'Pull Sync deletes local is_synced==1 orders & order_items missing from cloudIds while preserving is_synced==0 offline orders, and Refresh button clears UI cards immediately',
+    (WidgetTester tester) async {
+      tester.view.physicalSize = const Size(360 * 3, 760 * 3);
+      tester.view.devicePixelRatio = 3.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      LocalSyncStore.instance.resetForTest();
+      SupabaseService.instance.remoteOrdersOverrideForTest = null;
+      addTearDown(() {
+        SupabaseService.instance.remoteOrdersOverrideForTest = null;
+        LocalSyncStore.instance.resetForTest();
+      });
+
+      final now = DateTime.now();
+      const deletedOrderId = '00000000-0000-4000-8000-00000000d001';
+      const keptCloudOrderId = '00000000-0000-4000-8000-00000000d002';
+      const offlineOrderId = '00000000-0000-4000-8000-00000000d003';
+
+      final deletedSyncedOrder = OrderModel(
+        id: deletedOrderId,
+        invoiceNumber: 'INV/20261127/D001',
+        orderType: 'takeaway',
+        customerId: 'user_1',
+        customerName: 'Dihapus Cloud',
+        status: OrderStatuses.pending,
+        subtotalAmount: 22000,
+        taxAmount: 2200,
+        totalAmount: 24200,
+        createdAt: now.subtract(const Duration(minutes: 5)),
+        isSynced: 1,
+        items: [
+          OrderItemModel(
+            id: 'item-del-1',
+            orderId: deletedOrderId,
+            productId: 'p1',
+            productName: 'COFFI Aren',
+            quantity: 1,
+            unitPrice: 22000,
+            subtotal: 22000,
+            isSynced: 1,
+          ),
+        ],
+      );
+
+      final keptCloudOrder = OrderModel(
+        id: keptCloudOrderId,
+        invoiceNumber: 'INV/20261127/D002',
+        orderType: 'dine_in',
+        customerId: 'user_1',
+        customerName: 'Masih Ada',
+        status: OrderStatuses.pending,
+        subtotalAmount: 25000,
+        taxAmount: 2500,
+        totalAmount: 27500,
+        createdAt: now.subtract(const Duration(minutes: 3)),
+        isSynced: 1,
+        items: [
+          OrderItemModel(
+            id: 'item-keep-1',
+            orderId: keptCloudOrderId,
+            productId: 'p_croissant',
+            productName: 'Almond Croissant',
+            quantity: 1,
+            unitPrice: 25000,
+            subtotal: 25000,
+            isSynced: 1,
+          ),
+          OrderItemModel(
+            id: 'item-keep-removed',
+            orderId: keptCloudOrderId,
+            productId: 'p1',
+            productName: 'COFFI Aren',
+            quantity: 1,
+            unitPrice: 22000,
+            subtotal: 22000,
+            isSynced: 1,
+          ),
+        ],
+      );
+
+      final offlineUnsyncedOrder = OrderModel(
+        id: offlineOrderId,
+        invoiceNumber: 'INV/20261127/D003',
+        orderType: 'takeaway',
+        customerId: 'user_1',
+        customerName: 'Offline Baru',
+        status: OrderStatuses.pending,
+        subtotalAmount: 18000,
+        taxAmount: 1800,
+        totalAmount: 19800,
+        createdAt: now.subtract(const Duration(minutes: 1)),
+        isSynced: 0,
+        items: [
+          OrderItemModel(
+            id: 'item-off-1',
+            orderId: offlineOrderId,
+            productId: 'p2',
+            productName: 'Iced Americano',
+            quantity: 1,
+            unitPrice: 18000,
+            subtotal: 18000,
+            isSynced: 0,
+          ),
+        ],
+      );
+
+      await LocalSyncStore.instance.upsertOrder(deletedSyncedOrder, isSynced: 1);
+      await LocalSyncStore.instance.upsertPayment(
+        PaymentModel(
+          id: 'pay-del-1',
+          orderId: deletedOrderId,
+          paymentMethod: 'qris',
+          amountPaid: 24200,
+          paidAt: now,
+          isSynced: 1,
+        ),
+        isSynced: 1,
+      );
+      await LocalSyncStore.instance.linkOrderOwner(
+        deletedOrderId,
+        customerId: 'user_1',
+        email: 'user@coffi.com',
+      );
+      await LocalSyncStore.instance.upsertOrder(keptCloudOrder, isSynced: 1);
+      await LocalSyncStore.instance.upsertOrder(
+        offlineUnsyncedOrder,
+        isSynced: 0,
+      );
+
+      // Direct Realtime delete helper protects is_synced == 0 and removes is_synced == 1
+      expect(
+        await LocalSyncStore.instance.deleteSyncedOrderById(offlineOrderId),
+        isFalse,
+      );
+      expect(LocalSyncStore.instance.getOrderById(offlineOrderId), isNotNull);
+
+      final orderProvider = OrderProvider();
+      int notifyCount = 0;
+      orderProvider.addListener(() => notifyCount++);
+
+      // Simulate initial synced pull containing all cloud orders before deletion
+      SupabaseService.instance.remoteOrdersOverrideForTest = () async => [
+        deletedSyncedOrder,
+        keptCloudOrder,
+      ];
+      await orderProvider.refreshOrders();
+      expect(orderProvider.orders.length, 3);
+
+      // 1. Render KasirOrdersTrackingScreen -> verify deletedSyncedOrder card is shown
+      await tester.pumpWidget(
+        MultiProvider(
+          providers: [
+            ChangeNotifierProvider(create: (_) => AuthProvider()),
+            ChangeNotifierProvider(create: (_) => TableProvider()),
+            ChangeNotifierProvider(create: (_) => MenuProvider()),
+            ChangeNotifierProvider(create: (_) => CartProvider()),
+            ChangeNotifierProvider.value(value: orderProvider),
+            ChangeNotifierProvider(create: (_) => AdminDashboardProvider()),
+          ],
+          child: MaterialApp(
+            theme: AppTheme.lightTheme,
+            home: const KasirOrdersTrackingScreen(),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Dihapus Cloud'), findsOneWidget);
+      expect(find.textContaining('Masih Ada'), findsOneWidget);
+      expect(find.textContaining('Offline Baru'), findsOneWidget);
+
+      // 2. Delete deletedSyncedOrder (and 1 order_item from keptCloudOrder) from Supabase
+      //    then tap Refresh (↻) button in KasirOrdersTrackingScreen
+      final keptCloudOrderAfterItemDelete = keptCloudOrder.copyWith(
+        items: [keptCloudOrder.items.first],
+      );
+      SupabaseService.instance.remoteOrdersOverrideForTest = () async => [
+        keptCloudOrderAfterItemDelete,
+      ];
+      final countBeforeRefresh = notifyCount;
+      await tester.tap(find.byIcon(Icons.refresh_rounded));
+      await tester.pumpAndSettle();
+
+      expect(notifyCount, greaterThan(countBeforeRefresh));
+      expect(find.textContaining('Dihapus Cloud'), findsNothing);
+      expect(find.textContaining('Masih Ada'), findsOneWidget);
+      expect(find.textContaining('Offline Baru'), findsOneWidget);
+
+      // Local storage & child tables cleaned up for deleted order; offline order intact
+      expect(LocalSyncStore.instance.getOrderById(deletedOrderId), isNull);
+      expect(LocalSyncStore.instance.getPaymentForOrder(deletedOrderId), isNull);
+      expect(
+        LocalSyncStore.instance.isOrderOwnedBy(
+          deletedOrderId,
+          customerId: 'user_1',
+        ),
+        isFalse,
+      );
+      expect(
+        LocalSyncStore.instance.getOrderById(keptCloudOrderId)!.items.length,
+        1,
+      );
+      expect(LocalSyncStore.instance.getOrderById(offlineOrderId), isNotNull);
+      expect(
+        LocalSyncStore.instance.getOrderById(offlineOrderId)!.items.length,
+        1,
+      );
+
+      // 3. Verify DapurKdsScreen Refresh (↻) removes remaining cloud-deleted order & leaves no overflow on 360dp
+      await tester.pumpWidget(
+        MultiProvider(
+          providers: [
+            ChangeNotifierProvider(create: (_) => AuthProvider()),
+            ChangeNotifierProvider(create: (_) => TableProvider()),
+            ChangeNotifierProvider(create: (_) => MenuProvider()),
+            ChangeNotifierProvider(create: (_) => CartProvider()),
+            ChangeNotifierProvider.value(value: orderProvider),
+            ChangeNotifierProvider(create: (_) => AdminDashboardProvider()),
+          ],
+          child: MaterialApp(
+            theme: AppTheme.lightTheme,
+            home: const DapurKdsScreen(),
+          ),
+        ),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.text('KAK MASIH ADA'), findsOneWidget);
+
+      // Cloud deletes all remaining synced orders (cloudIds = [])
+      SupabaseService.instance.remoteOrdersOverrideForTest = () async => [];
+      await tester.tap(find.byIcon(Icons.refresh_rounded));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+
+      expect(find.text('KAK MASIH ADA'), findsNothing);
+      expect(find.text('KAK OFFLINE BARU'), findsOneWidget);
+      expect(LocalSyncStore.instance.getOrderById(keptCloudOrderId), isNull);
+
+      // 4. Verify CustomerOrdersTab Refresh (↻) updates customer view cleanly too
+      final auth = AuthProvider();
+      await auth.loginWithEmail('user@coffi.com', '123456');
+      await LocalSyncStore.instance.upsertOrder(
+        keptCloudOrderAfterItemDelete,
+        isSynced: 1,
+      );
+      SupabaseService.instance.remoteOrdersOverrideForTest = () async => [
+        keptCloudOrderAfterItemDelete,
+      ];
+      await orderProvider.refreshOrders(
+        customerId: auth.currentProfile?.id,
+        customerName: auth.currentProfile?.fullName,
+      );
+
+      await tester.pumpWidget(
+        MultiProvider(
+          key: const ValueKey('customer_orders_tab_pull_sync_test'),
+          providers: [
+            ChangeNotifierProvider.value(value: auth),
+            ChangeNotifierProvider(create: (_) => TableProvider()),
+            ChangeNotifierProvider(create: (_) => MenuProvider()),
+            ChangeNotifierProvider(create: (_) => CartProvider()),
+            ChangeNotifierProvider.value(value: orderProvider),
+            ChangeNotifierProvider(create: (_) => AdminDashboardProvider()),
+          ],
+          child: MaterialApp(
+            theme: AppTheme.lightTheme,
+            home: Scaffold(
+              body: SafeArea(child: CustomerOrdersTab(onGoToMenu: () {})),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('INV/20261127/D002'), findsOneWidget);
+
+      SupabaseService.instance.remoteOrdersOverrideForTest = () async => [];
+      await tester.tap(find.byIcon(Icons.refresh_rounded));
+      await tester.pumpAndSettle();
+      expect(find.text('INV/20261127/D002'), findsNothing);
+      expect(find.text('INV/20261127/D003'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  test(
+    'Supabase sync payloads use type instead of movement_type on stock_movements and omit customer_phone on orders',
+    () {
+      final now = DateTime.now();
+      final movement = StockMovementModel(
+        id: 'sm-pgrst-1',
+        productId: 'p1',
+        productName: 'COFFI Aren',
+        type: 'out',
+        quantity: -2,
+        stockBefore: 20,
+        stockAfter: 18,
+        createdAt: now,
+      );
+
+      for (final payload in [
+        movement.toMap(),
+        movement.toExtendedSupabaseMap(),
+        movement.toAltSupabaseMap(),
+      ]) {
+        expect(payload.containsKey('movement_type'), isFalse);
+        expect(payload['type'], 'out');
+      }
+
+      final order = OrderModel(
+        id: 'ord-pgrst-1',
+        invoiceNumber: 'INV/20261127/P001',
+        orderType: 'delivery',
+        customerName: 'Budi',
+        customerPhone: '08123456789',
+        deliveryAddress: 'Jl. Merdeka 1',
+        status: OrderStatuses.pending,
+        subtotalAmount: 22000,
+        taxAmount: 2200,
+        totalAmount: 24200,
+        createdAt: now,
+      );
+
+      expect(order.toMap().containsKey('customer_phone'), isFalse);
+      expect(order.toLocalMap()['customer_phone'], '08123456789');
+      expect(
+        OrderModel.fromMap(order.toLocalMap()).customerPhone,
+        '08123456789',
+      );
+    },
+  );
+
+  testWidgets(
+    'Kasir Terima & Masuk Dapur updates exact order #05 to diproses without mock CF-8921 and surfaces errors',
+    (WidgetTester tester) async {
+      tester.view.physicalSize = const Size(360 * 3, 760 * 3);
+      tester.view.devicePixelRatio = 3.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      LocalSyncStore.instance.resetForTest();
+      SupabaseService.instance.resetOrdersForTest();
+      addTearDown(() {
+        SupabaseService.instance.remoteOrdersOverrideForTest = null;
+        LocalSyncStore.instance.resetForTest();
+        SupabaseService.instance.resetOrdersForTest();
+      });
+
+      final order05 = OrderModel(
+        id: '00000000-0000-4000-8000-000000000005',
+        invoiceNumber: 'INV/20261127/0005',
+        orderType: 'takeaway',
+        queueNumber: 5,
+        customerId: 'user_1',
+        customerName: 'Aviona',
+        status: OrderStatuses.waitingValidation,
+        subtotalAmount: 22000,
+        taxAmount: 2200,
+        totalAmount: 24200,
+        createdAt: DateTime.now(),
+        isSynced: 1,
+        items: [
+          OrderItemModel(
+            id: 'item-antrean-05-1',
+            orderId: '00000000-0000-4000-8000-000000000005',
+            productId: 'p1',
+            productName: 'COFFI Aren',
+            quantity: 1,
+            unitPrice: 22000,
+            subtotal: 22000,
+          ),
+        ],
+      );
+      await LocalSyncStore.instance.upsertOrder(order05, isSynced: 1);
+
+      // Even if initial remote fetch fails or offline, CF-8921 never spawns
+      SupabaseService.instance.remoteOrdersOverrideForTest = () async {
+        throw Exception('network simulated failure');
+      };
+      final orderProvider = OrderProvider();
+      await orderProvider.refreshOrders();
+      expect(
+        orderProvider.orders.any(
+          (o) =>
+              o.invoiceNumber.contains('8921') || o.id.startsWith('ord_demo'),
+        ),
+        isFalse,
+      );
+      expect(orderProvider.orders.length, 1);
+
+      SupabaseService.instance.remoteOrdersOverrideForTest = null;
+
+      await tester.pumpWidget(
+        MultiProvider(
+          providers: [
+            ChangeNotifierProvider(create: (_) => AuthProvider()),
+            ChangeNotifierProvider(create: (_) => TableProvider()),
+            ChangeNotifierProvider(create: (_) => MenuProvider()),
+            ChangeNotifierProvider(create: (_) => CartProvider()),
+            ChangeNotifierProvider.value(value: orderProvider),
+            ChangeNotifierProvider(create: (_) => AdminDashboardProvider()),
+          ],
+          child: MaterialApp(
+            theme: AppTheme.lightTheme,
+            home: const KasirOrdersTrackingScreen(),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('LIVE STATUS ANTREAN & VALIDASI'), findsOneWidget);
+      expect(find.text('#05'), findsOneWidget);
+      expect(find.text('CF-8921'), findsNothing);
+      expect(find.text('#8921'), findsNothing);
+      expect(find.text('Terima & Masuk Dapur'), findsOneWidget);
+
+      await tester.tap(find.text('Terima & Masuk Dapur'));
+      await tester.pumpAndSettle();
+
+      // Card transitions to diproses (Sedang Diracik / Dapur PROSES) without creating duplicate orders
+      expect(orderProvider.orders.length, 1);
+      final updated = orderProvider.orders.first;
+      expect(updated.id, order05.id);
+      expect(updated.normalizedStatus, OrderStatuses.processing);
+      expect(orderProvider.inProgressKitchenOrders.length, 1);
+      expect(find.text('🟡 SEDANG DIRACIK BARISTA'), findsOneWidget);
+      expect(find.text('Terima & Masuk Dapur'), findsNothing);
+      expect(find.text('CF-8921'), findsNothing);
+
+      // Failing update must surface real error in SnackBar and keep original status
+      await LocalSyncStore.instance.upsertOrder(order05, isSynced: 1);
+      final failingProvider = _FailingUpdateOrderProvider();
+      await failingProvider.refreshOrders();
+      await tester.pumpWidget(
+        MultiProvider(
+          providers: [
+            ChangeNotifierProvider(create: (_) => AuthProvider()),
+            ChangeNotifierProvider(create: (_) => TableProvider()),
+            ChangeNotifierProvider(create: (_) => MenuProvider()),
+            ChangeNotifierProvider(create: (_) => CartProvider()),
+            ChangeNotifierProvider<OrderProvider>.value(value: failingProvider),
+            ChangeNotifierProvider(create: (_) => AdminDashboardProvider()),
+          ],
+          child: MaterialApp(
+            key: const ValueKey('failing_kasir_orders_app'),
+            theme: AppTheme.lightTheme,
+            home: const KasirOrdersTrackingScreen(
+              key: ValueKey('failing_kasir_orders'),
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+
+      await tester.tap(find.text('Terima & Masuk Dapur'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(
+        find.text('RLS Ditolak: role DAPUR tidak diizinkan UPDATE orders'),
+        findsOneWidget,
+      );
+      expect(find.text('CF-8921'), findsNothing);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  test(
+    'OrderItemModel omits image_url from Supabase payload and extractMissingColumnName parses PGRST204/42703 errors',
+    () {
+      final item = OrderItemModel(
+        id: 'oi-pgrst-1',
+        orderId: 'ord-pgrst-1',
+        productId: 'p1',
+        productName: 'COFFI Aren',
+        quantity: 1,
+        unitPrice: 22000,
+        subtotal: 22000,
+        imageUrl: 'assets/images/products/coffi_aren.png',
+      );
+      expect(item.toMap().containsKey('image_url'), isFalse);
+      expect(
+        item.toLocalMap()['image_url'],
+        'assets/images/products/coffi_aren.png',
+      );
+      expect(
+        OrderItemModel.fromMap(item.toLocalMap()).imageUrl,
+        'assets/images/products/coffi_aren.png',
+      );
+
+      expect(
+        SupabaseService.extractMissingColumnName(
+          "Could not find the 'delivery_address' column of 'orders' in the schema cache",
+        ),
+        'delivery_address',
+      );
+      expect(
+        SupabaseService.extractMissingColumnName(
+          'column orders.customer_phone does not exist',
+        ),
+        'customer_phone',
+      );
+    },
+  );
+
+  testWidgets(
+    'User delivery self-order appears in KasirOrdersTrackingScreen and Kasir can advance status end-to-end on 360dp',
+    (WidgetTester tester) async {
+      tester.view.physicalSize = const Size(360 * 3, 760 * 3);
+      tester.view.devicePixelRatio = 3.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      LocalSyncStore.instance.resetForTest();
+      await SupabaseService.instance.initialize();
+      final products = await SupabaseService.instance.fetchProducts();
+      expect(products, isNotEmpty);
+
+      final orderProvider = OrderProvider();
+      await orderProvider.init();
+
+      final firstProd = products.first;
+      final created = await orderProvider.checkout(
+        orderType: 'delivery',
+        customerId: 'user_1',
+        customerName: 'Kak User Baru',
+        customerPhone: '08123456789',
+        deliveryAddress: 'Jl. Melati No. 5',
+        cashierId: null,
+        cashierName: 'Self-Order (Pelanggan)',
+        items: [
+          OrderItemModel(
+            id: 'item-user-flow-1',
+            orderId: '',
+            productId: firstProd.id,
+            productName: firstProd.name,
+            quantity: 1,
+            unitPrice: firstProd.price,
+            subtotal: firstProd.price,
+          ),
+        ],
+        paymentMethod: 'qris',
+        amountPaid: firstProd.price,
+        changeAmount: 0,
+        initialStatus: OrderStatuses.waitingValidation,
+      );
+      expect(created, isNotNull);
+      expect(created!.isWaitingValidation, isTrue);
+
+      final kasirAuth = AuthProvider();
+      await kasirAuth.loginWithEmail('kasir@coffi.com', '123456');
+      expect(kasirAuth.currentProfile?.isKasir, isTrue);
+
+      await tester.pumpWidget(
+        MultiProvider(
+          key: const ValueKey('kasir_incoming_user_order_status_flow'),
+          providers: [
+            ChangeNotifierProvider.value(value: kasirAuth),
+            ChangeNotifierProvider(create: (_) => TableProvider()),
+            ChangeNotifierProvider(create: (_) => MenuProvider()),
+            ChangeNotifierProvider(create: (_) => CartProvider()),
+            ChangeNotifierProvider<OrderProvider>.value(value: orderProvider),
+            ChangeNotifierProvider(create: (_) => AdminDashboardProvider()),
+          ],
+          child: MaterialApp(
+            theme: AppTheme.lightTheme,
+            home: const KasirOrdersTrackingScreen(),
+          ),
+        ),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+
+      expect(find.textContaining('Kak User Baru'), findsOneWidget);
+      expect(find.text('Terima & Masuk Dapur'), findsOneWidget);
+
+      await tester.tap(find.text('Terima & Masuk Dapur'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(
+        LocalSyncStore.instance.getOrderById(created.id)?.status,
+        OrderStatuses.processing,
+      );
+      expect(find.text('🟡 SEDANG DIRACIK BARISTA'), findsOneWidget);
+
+      await orderProvider.updateStatus(created.id, OrderStatuses.ready);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.text('Mulai Antar (Ke Kurir)'), findsOneWidget);
+
+      await tester.tap(find.text('Mulai Antar (Ke Kurir)'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(
+        LocalSyncStore.instance.getOrderById(created.id)?.status,
+        OrderStatuses.delivering,
+      );
+      expect(find.text('Konfirmasi Pesanan Sampai (Selesai)'), findsOneWidget);
+
+      await tester.tap(find.text('Konfirmasi Pesanan Sampai (Selesai)'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(
+        LocalSyncStore.instance.getOrderById(created.id)?.status,
+        OrderStatuses.completed,
+      );
+      expect(find.text('Atas Nama: Kak Kak User Baru'), findsNothing);
       expect(tester.takeException(), isNull);
     },
   );
