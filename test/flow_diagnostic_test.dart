@@ -4,7 +4,6 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
 import 'package:coffi/core/theme/app_theme.dart';
 import 'package:coffi/models/product_model.dart';
-import 'package:coffi/models/table_model.dart';
 import 'package:coffi/providers/auth_provider.dart';
 import 'package:coffi/providers/cart_provider.dart';
 import 'package:coffi/providers/menu_provider.dart';
@@ -158,36 +157,24 @@ void main() {
 
   group('FLOW 2: Dashboard Header, Outlets, & Notifications Flow', () {
     testWidgets(
-      'Outlet selector bottom sheet opens and changes selected outlet',
+      'Dashboard header shows static Single Outlet COFFI Bekasi without dropdown switcher',
       (tester) async {
         await tester.pumpWidget(createTestApp(const CustomerMainScreen()));
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 500));
         await tester.pump(const Duration(milliseconds: 500));
 
-        final outletSelector = find.text('COFFI (Senopati)');
-        expect(outletSelector, findsOneWidget);
+        final outletLabel = find.text('COFFI Bekasi');
+        expect(outletLabel, findsOneWidget);
+        expect(find.byIcon(Icons.keyboard_arrow_down_rounded), findsNothing);
 
-        await tester.tap(outletSelector);
+        await tester.tap(outletLabel);
         await tester.pump();
-        await tester.pump(const Duration(milliseconds: 500));
+        await tester.pump(const Duration(milliseconds: 300));
 
-        expect(find.text('Pilih Lokasi Outlet'), findsOneWidget);
-        expect(find.text('COFFI (SCBD Park)'), findsOneWidget);
-
-        await tester.tap(find.text('COFFI (SCBD Park)'));
-        await tester.pump();
-        await tester.pump(const Duration(milliseconds: 500));
-
-        expect(find.text('COFFI (SCBD Park)'), findsOneWidget);
+        expect(find.text('Pilih Lokasi Outlet'), findsNothing);
+        expect(find.text('COFFI (Senopati)'), findsNothing);
         final err = tester.takeException();
-        if (err != null) {
-          if (err is FlutterError) {
-            debugPrint('OVERFLOW ERROR DEEP: ${err.toStringDeep()}');
-          } else {
-            debugPrint('OVERFLOW ERROR DETAILS: $err');
-          }
-        }
         expect(err, isNull);
       },
     );
@@ -207,23 +194,16 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 500));
 
-      expect(find.text('Notifikasi Promo & Pesanan'), findsOneWidget);
-      expect(find.text('Promo Buy 1 Get 1 Free Aktif!'), findsOneWidget);
+      expect(find.text('Informasi & Pesanan'), findsOneWidget);
+      expect(find.text('Selamat Datang di COFFI Bekasi!'), findsOneWidget);
 
       // Dismiss bottom sheet by tapping barrier
       await tester.tapAt(const Offset(20, 20));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 500));
 
-      expect(find.text('Notifikasi Promo & Pesanan'), findsNothing);
+      expect(find.text('Informasi & Pesanan'), findsNothing);
       final err = tester.takeException();
-      if (err != null) {
-        if (err is FlutterError) {
-          debugPrint('OVERFLOW ERROR DEEP: ${err.toStringDeep()}');
-        } else {
-          debugPrint('OVERFLOW ERROR DETAILS: $err');
-        }
-      }
       expect(err, isNull);
     });
 
@@ -534,8 +514,8 @@ void main() {
     });
   });
 
-  group('FLOW 6: Dine-in Table Selection & Checkout Validation', () {
-    testWidgets('Dine In order requires table selection before placing order', (
+  group('FLOW 6: Self-Service Order Type & Checkout Validation', () {
+    testWidgets('Dine In and Take Away switch cleanly without table blocking', (
       tester,
     ) async {
       tester.view.physicalSize = const Size(390 * 3, 844 * 3);
@@ -544,93 +524,7 @@ void main() {
       addTearDown(tester.view.resetDevicePixelRatio);
 
       final cart = CartProvider();
-      final tableProv = TableProvider();
-      final demoProduct = ProductModel(
-        id: 'p1',
-        categoryId: 'c1',
-        name: 'COFFI Aren',
-        price: 28000,
-        costPrice: 10000,
-        stock: 20,
-        minStock: 5,
-        trackStock: true,
-        isActive: true,
-      );
-
-      cart.addItem(product: demoProduct);
-      cart.setOrderType('dine_in');
-
-      await tester.pumpWidget(
-        createTestApp(
-          Builder(
-            builder: (ctx) {
-              return Center(
-                child: ElevatedButton(
-                  onPressed: () {
-                    showModalBottomSheet(
-                      context: ctx,
-                      isScrollControlled: true,
-                      builder: (_) => CustomerCartSheet(onOrderPlaced: () {}),
-                    );
-                  },
-                  child: const Text('Buka Keranjang'),
-                ),
-              );
-            },
-          ),
-          cart: cart,
-          tables: tableProv,
-        ),
-      );
-      await tester.pump();
-      await tester.tap(find.text('Buka Keranjang'));
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 500));
-      await tester.pump(const Duration(milliseconds: 500));
-
-      // Submit without table selected
-      final submitBtn = find.text('Kirim Pesanan Sekarang');
-      expect(submitBtn, findsOneWidget);
-
-      await tester.tap(submitBtn);
-      await tester.pump();
-
-      expect(
-        find.text('Silakan pilih nomor meja untuk pesanan Dine In.'),
-        findsOneWidget,
-      );
-
-      // Switch order type to Take Away
-      final takeAwayOption = find.textContaining('Take Away');
-      expect(takeAwayOption, findsOneWidget);
-      await tester.tap(takeAwayOption);
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 300));
-
-      expect(cart.isTakeaway, isTrue);
-      final err = tester.takeException();
-      if (err != null) {
-        if (err is FlutterError) {
-          debugPrint('OVERFLOW ERROR DEEP: ${err.toStringDeep()}');
-        } else {
-          debugPrint('OVERFLOW ERROR DETAILS: $err');
-        }
-      }
-      expect(err, isNull);
-    });
-
-    testWidgets('Selecting table and placing order triggers successful flow', (
-      tester,
-    ) async {
-      tester.view.physicalSize = const Size(390 * 3, 844 * 3);
-      tester.view.devicePixelRatio = 3.0;
-      addTearDown(tester.view.resetPhysicalSize);
-      addTearDown(tester.view.resetDevicePixelRatio);
-
-      final cart = CartProvider();
-      final tableProv = TableProvider();
       final orderProv = OrderProvider();
-
       final demoProduct = ProductModel(
         id: 'p1',
         categoryId: 'c1',
@@ -645,16 +539,6 @@ void main() {
 
       cart.addItem(product: demoProduct);
       cart.setOrderType('dine_in');
-      cart.setSelectedTable(
-        TableModel(
-          id: 't1',
-          tableNumber: 'Meja 01',
-          area: 'Indoor',
-          capacity: 2,
-          status: 'available',
-        ),
-      );
-
       bool orderPlacedCalled = false;
 
       await tester.pumpWidget(
@@ -668,9 +552,7 @@ void main() {
                       context: ctx,
                       isScrollControlled: true,
                       builder: (_) => CustomerCartSheet(
-                        onOrderPlaced: () {
-                          orderPlacedCalled = true;
-                        },
+                        onOrderPlaced: () => orderPlacedCalled = true,
                       ),
                     );
                   },
@@ -680,7 +562,6 @@ void main() {
             },
           ),
           cart: cart,
-          tables: tableProv,
           orders: orderProv,
         ),
       );
@@ -688,7 +569,21 @@ void main() {
       await tester.tap(find.text('Buka Keranjang'));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 500));
-      await tester.pump(const Duration(milliseconds: 500));
+
+      // No table selector or blocking table validation
+      expect(find.text('Pilih Nomor Meja:'), findsNothing);
+
+      // Switch order type to Take Away & back to Dine In
+      final takeAwayOption = find.textContaining('Take Away');
+      expect(takeAwayOption, findsOneWidget);
+      await tester.tap(takeAwayOption);
+      await tester.pump();
+      expect(cart.isTakeaway, isTrue);
+
+      final dineInOption = find.textContaining('Dine In');
+      await tester.tap(dineInOption);
+      await tester.pump();
+      expect(cart.isDineIn, isTrue);
 
       final submitBtn = find.text('Kirim Pesanan Sekarang');
       await tester.tap(submitBtn);
@@ -697,15 +592,7 @@ void main() {
 
       expect(orderPlacedCalled, isTrue);
       expect(cart.items.isEmpty, isTrue);
-      final err = tester.takeException();
-      if (err != null) {
-        if (err is FlutterError) {
-          debugPrint('OVERFLOW ERROR DEEP: ${err.toStringDeep()}');
-        } else {
-          debugPrint('OVERFLOW ERROR DETAILS: $err');
-        }
-      }
-      expect(err, isNull);
+      expect(tester.takeException(), isNull);
     });
   });
 
