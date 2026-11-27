@@ -15,10 +15,16 @@ class ProfileModel {
     this.isActive = true,
   });
 
-  bool get isAdmin => role == 'admin';
-  bool get isKasir => role == 'kasir';
-  bool get isDapur => role == 'dapur';
-  bool get isUser => role == 'user' || role == 'customer' || role == 'pelanggan';
+  bool get isAdmin => role.toLowerCase().trim() == 'admin';
+  bool get isKasir => role.toLowerCase().trim() == 'kasir';
+  bool get isDapur => role.toLowerCase().trim() == 'dapur';
+  bool get isInternalStaff => isAdmin || isKasir || isDapur;
+  bool get isUser {
+    final normalized = role.toLowerCase().trim();
+    return normalized == 'user' ||
+        normalized == 'customer' ||
+        normalized == 'pelanggan';
+  }
 
   factory ProfileModel.fromMap(Map<String, dynamic> map) {
     return ProfileModel(

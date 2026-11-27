@@ -1,3 +1,5 @@
+import '../core/constants/order_status.dart';
+import '../services/store_settings_service.dart';
 import 'order_item_model.dart';
 
 class OrderModel {
@@ -6,6 +8,7 @@ class OrderModel {
   final String orderType; // 'dine_in', 'takeaway', 'delivery'
   final String? tableId;
   final String? tableNumber;
+  final int? queueNumber;
   final String? customerId;
   final String? customerName;
   final String? customerPhone;
@@ -15,14 +18,18 @@ class OrderModel {
   final String
   status; // 'menunggu_validasi', 'pending', 'diproses', 'siap', 'dikirim', 'selesai', 'dibatalkan'
   final double subtotalAmount;
-  final double taxAmount; // PB1 10%
+  final double taxAmount; // Pajak (PB1 / PPN) sesuai konfigurasi Admin
+  final double? taxRate;
+  final String? taxLabel;
   final double totalAmount;
   final double totalHpp;
   final String? notes;
   final DateTime createdAt;
   final DateTime? updatedAt;
   final List<OrderItemModel> items;
-  final String? paymentMethod; // 'cash', 'qris', 'transfer', 'cashless' (resolved from payments table)
+  final String?
+  paymentMethod; // 'cash', 'qris', 'transfer', 'cashless' (resolved from payments table)
+  final int isSynced; // 0 = pending local sync, 1 = synced with Supabase
 
   OrderModel({
     required this.id,
@@ -30,15 +37,18 @@ class OrderModel {
     this.orderType = 'dine_in',
     this.tableId,
     this.tableNumber,
+    this.queueNumber,
     this.customerId,
     this.customerName,
     this.customerPhone,
     this.deliveryAddress,
     this.cashierId,
     this.cashierName,
-    this.status = 'pending',
+    this.status = OrderStatuses.pending,
     required this.subtotalAmount,
     this.taxAmount = 0.0,
+    this.taxRate,
+    this.taxLabel,
     required this.totalAmount,
     this.totalHpp = 0.0,
     this.notes,
@@ -46,19 +56,65 @@ class OrderModel {
     this.updatedAt,
     this.items = const [],
     this.paymentMethod,
+    this.isSynced = 1,
   });
+
+  String get effectiveTaxLabel {
+    final cleanLabel = taxLabel?.trim();
+    if (cleanLabel != null && cleanLabel.isNotEmpty) {
+      if (taxRate != null) {
+        final r = taxRate! % 1 == 0
+            ? taxRate!.toInt().toString()
+            : taxRate!.toStringAsFixed(1);
+        return '$cleanLabel ($r%)';
+      }
+      return cleanLabel;
+    }
+    if (subtotalAmount > 0 && taxAmount > 0) {
+      final inferredPct = (taxAmount / subtotalAmount) * 100.0;
+      final rounded = (inferredPct - inferredPct.round()).abs() < 0.05
+          ? inferredPct.round().toString()
+          : inferredPct.toStringAsFixed(1);
+      return '${StoreSettingsService.instance.taxLabel} ($rounded%)';
+    }
+    return StoreSettingsService.instance.taxDisplayLabel;
+  }
+
+  bool get needsSync => isSynced == 0;
 
   bool get isDineIn => orderType == 'dine_in';
   bool get isTakeaway => orderType == 'takeaway';
   bool get isDelivery => orderType == 'delivery';
 
-  bool get isWaitingValidation => status == 'menunggu_validasi';
-  bool get isPending => status == 'pending';
-  bool get isProcessing => status == 'diproses';
-  bool get isReady => status == 'siap';
-  bool get isDelivering => status == 'dikirim';
-  bool get isCompleted => status == 'selesai';
-  bool get isCancelled => status == 'dibatalkan';
+  /// Formats daily queue number (`#01`, `#05`, etc.) from explicit backend
+  /// `queue_number` or trailing digits of `invoiceNumber` (e.g. INV/.../0005 -> #05).
+  String get displayQueueNumber {
+    if (queueNumber != null && queueNumber! > 0) {
+      return '#${queueNumber.toString().padLeft(2, '0')}';
+    }
+    final match = RegExp(r'(\d+)$').firstMatch(invoiceNumber.trim());
+    if (match != null) {
+      final parsed = int.tryParse(match.group(1)!);
+      if (parsed != null && parsed > 0) {
+        return '#${parsed.toString().padLeft(2, '0')}';
+      }
+    }
+    return '#01';
+  }
+
+  String get orderTypeLabel =>
+      isDelivery ? 'Delivery' : (isTakeaway ? 'Take Away' : 'Dine In');
+
+  String get normalizedStatus => OrderStatuses.normalize(status);
+
+  bool get isWaitingValidation =>
+      normalizedStatus == OrderStatuses.waitingValidation;
+  bool get isPending => normalizedStatus == OrderStatuses.pending;
+  bool get isProcessing => normalizedStatus == OrderStatuses.processing;
+  bool get isReady => normalizedStatus == OrderStatuses.ready;
+  bool get isDelivering => normalizedStatus == OrderStatuses.delivering;
+  bool get isCompleted => normalizedStatus == OrderStatuses.completed;
+  bool get isCancelled => normalizedStatus == OrderStatuses.cancelled;
 
   String get resolvedPaymentMethod {
     final raw = paymentMethod?.trim().toLowerCase();
@@ -104,30 +160,61 @@ class OrderModel {
       return DateTime.tryParse(val.toString()) ?? DateTime.now();
     }
 
+    final rawSynced = map['is_synced'];
+    final synced = rawSynced == null
+        ? 1
+        : (rawSynced is bool
+              ? (rawSynced ? 1 : 0)
+              : ((rawSynced as num?)?.toInt() == 0 ? 0 : 1));
+
+    final embeddedItems =
+        items ??
+        ((map['items'] is List)
+            ? (map['items'] as List)
+                  .whereType<Map>()
+                  .map(
+                    (e) => OrderItemModel.fromMap(Map<String, dynamic>.from(e)),
+                  )
+                  .toList()
+            : <OrderItemModel>[]);
+
     return OrderModel(
       id: map['id']?.toString() ?? '',
-      invoiceNumber: (map['invoice_number'] ?? map['order_number'])?.toString() ?? '',
+      invoiceNumber:
+          (map['invoice_number'] ?? map['order_number'])?.toString() ?? '',
       orderType: map['order_type']?.toString().toLowerCase() ?? 'dine_in',
       tableId: map['table_id']?.toString(),
       tableNumber: map['table_number']?.toString(),
-      customerId: map['customer_id']?.toString(),
+      queueNumber: (map['queue_number'] as num?)?.toInt(),
+      customerId: (map['customer_id'] ?? map['user_id'])?.toString(),
       customerName: map['customer_name']?.toString(),
       customerPhone: map['customer_phone']?.toString(),
       deliveryAddress: map['delivery_address']?.toString(),
       cashierId: map['cashier_id']?.toString(),
       cashierName: map['cashier_name']?.toString(),
-      status: map['status']?.toString().toLowerCase() ?? 'pending',
-      subtotalAmount: ((map['subtotal_amount'] ?? map['subtotal']) as num?)?.toDouble() ?? 0.0,
+      status: map['status']?.toString().trim().isNotEmpty == true
+          ? OrderStatuses.normalize(map['status'].toString())
+          : OrderStatuses.pending,
+      subtotalAmount:
+          ((map['subtotal_amount'] ?? map['subtotal']) as num?)?.toDouble() ??
+          0.0,
       taxAmount: ((map['tax_amount'] ?? map['tax']) as num?)?.toDouble() ?? 0.0,
-      totalAmount: ((map['total_amount'] ?? map['total_price'] ?? map['grand_total']) as num?)?.toDouble() ?? 0.0,
+      taxRate: (map['tax_rate'] as num?)?.toDouble(),
+      taxLabel: map['tax_label']?.toString(),
+      totalAmount:
+          ((map['total_amount'] ?? map['total_price'] ?? map['grand_total'])
+                  as num?)
+              ?.toDouble() ??
+          0.0,
       totalHpp: (map['total_hpp'] as num?)?.toDouble() ?? 0.0,
       notes: map['notes']?.toString(),
       createdAt: parseDate(map['created_at']),
       updatedAt: map['updated_at'] != null
           ? parseDate(map['updated_at'])
           : null,
-      items: items ?? [],
+      items: embeddedItems,
       paymentMethod: paymentMethod ?? map['payment_method']?.toString(),
+      isSynced: synced,
     );
   }
 
@@ -155,12 +242,25 @@ class OrderModel {
     };
   }
 
+  Map<String, dynamic> toLocalMap() {
+    return {
+      ...toMap(),
+      'tax_rate': taxRate,
+      'tax_label': taxLabel,
+      'payment_method': paymentMethod,
+      'queue_number': queueNumber,
+      'items': items.map((i) => i.toLocalMap()).toList(),
+      'is_synced': isSynced,
+    };
+  }
+
   OrderModel copyWith({
     String? id,
     String? invoiceNumber,
     String? orderType,
     String? tableId,
     String? tableNumber,
+    int? queueNumber,
     String? customerId,
     String? customerName,
     String? customerPhone,
@@ -170,6 +270,8 @@ class OrderModel {
     String? status,
     double? subtotalAmount,
     double? taxAmount,
+    double? taxRate,
+    String? taxLabel,
     double? totalAmount,
     double? totalHpp,
     String? notes,
@@ -177,6 +279,7 @@ class OrderModel {
     DateTime? updatedAt,
     List<OrderItemModel>? items,
     String? paymentMethod,
+    int? isSynced,
   }) {
     return OrderModel(
       id: id ?? this.id,
@@ -184,6 +287,7 @@ class OrderModel {
       orderType: orderType ?? this.orderType,
       tableId: tableId ?? this.tableId,
       tableNumber: tableNumber ?? this.tableNumber,
+      queueNumber: queueNumber ?? this.queueNumber,
       customerId: customerId ?? this.customerId,
       customerName: customerName ?? this.customerName,
       customerPhone: customerPhone ?? this.customerPhone,
@@ -193,6 +297,8 @@ class OrderModel {
       status: status ?? this.status,
       subtotalAmount: subtotalAmount ?? this.subtotalAmount,
       taxAmount: taxAmount ?? this.taxAmount,
+      taxRate: taxRate ?? this.taxRate,
+      taxLabel: taxLabel ?? this.taxLabel,
       totalAmount: totalAmount ?? this.totalAmount,
       totalHpp: totalHpp ?? this.totalHpp,
       notes: notes ?? this.notes,
@@ -200,6 +306,7 @@ class OrderModel {
       updatedAt: updatedAt ?? this.updatedAt,
       items: items ?? this.items,
       paymentMethod: paymentMethod ?? this.paymentMethod,
+      isSynced: isSynced ?? this.isSynced,
     );
   }
 }

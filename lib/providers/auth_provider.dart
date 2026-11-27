@@ -16,6 +16,10 @@ class AuthProvider extends ChangeNotifier {
 
   List<ProfileModel> get demoStaff => _authService.demoStaffList;
 
+  /// Only internal staff roles (Admin, Kasir, Dapur), excluding customers (`user`).
+  List<ProfileModel> get internalStaff =>
+      _authService.demoStaffList.where((p) => p.isInternalStaff).toList();
+
   Future<bool> loginWithEmail(String email, String password) async {
     _isLoading = true;
     _errorMessage = null;
@@ -94,6 +98,11 @@ class AuthProvider extends ChangeNotifier {
     notifyListeners();
   }
   
+  void toggleStaffActive(String staffId, bool isActive) {
+    _authService.setStaffActive(staffId, isActive);
+    notifyListeners();
+  }
+
   void deleteStaff(String staffId) {
     _authService.deleteStaff(staffId);
     notifyListeners();

@@ -4,6 +4,7 @@ import '../../../core/constants/app_colors.dart';
 import '../../../core/utils/currency_formatter.dart';
 import '../../../models/product_model.dart';
 import 'customer_product_customization_sheet.dart';
+import 'favorite_heart_button.dart';
 
 class CustomerProductCard extends StatelessWidget {
   final ProductModel product;
@@ -49,14 +50,28 @@ class CustomerProductCard extends StatelessWidget {
             padding: const EdgeInsets.all(12),
             child: Row(
               children: [
-                // Square Product Image
-                ClipRRect(
-                  borderRadius: BorderRadius.circular(16),
-                  child: SizedBox(
-                    width: 86,
-                    height: 86,
-                    child: _buildImage(product.imageUrl),
-                  ),
+                // Square Product Image + Love Favorite Toggle
+                Stack(
+                  children: [
+                    ClipRRect(
+                      borderRadius: BorderRadius.circular(16),
+                      child: SizedBox(
+                        width: 86,
+                        height: 86,
+                        child: _buildImage(product.imageUrl),
+                      ),
+                    ),
+                    Positioned(
+                      top: 5,
+                      right: 5,
+                      child: FavoriteHeartButton(
+                        productId: product.id,
+                        productName: product.name,
+                        size: 26,
+                        iconSize: 15,
+                      ),
+                    ),
+                  ],
                 ),
 
                 const SizedBox(width: 14),

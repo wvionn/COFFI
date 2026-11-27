@@ -7,6 +7,7 @@ import '../../../core/utils/currency_formatter.dart';
 import '../../../providers/admin_dashboard_provider.dart';
 import '../../../providers/menu_provider.dart';
 import '../../../providers/order_provider.dart';
+import '../../../services/local_sync_store.dart';
 import '../widgets/admin_header.dart';
 import '../widgets/admin_stock_mutation_report_view.dart';
 
@@ -741,10 +742,12 @@ class _AdminReportsTabState extends State<AdminReportsTab> {
         final mappedName = productNameById[m.productId] ?? '';
         return m.productName.toLowerCase().contains(mutationQuery) ||
             mappedName.contains(mutationQuery) ||
+            (m.actorName?.toLowerCase().contains(mutationQuery) ?? false) ||
             (m.notes?.toLowerCase().contains(mutationQuery) ?? false);
       }
       return true;
-    }).toList();
+    }).toList()
+      ..sort((a, b) => b.createdAt.compareTo(a.createdAt));
 
     final dateRange = dashboard.getEffectiveDateRange();
     final dateFmt = DateFormat('dd/MM/yyyy');
@@ -779,10 +782,18 @@ class _AdminReportsTabState extends State<AdminReportsTab> {
                     categoryStats: categoryStats,
                     topSelling: topSelling,
                   )
-                : AdminStockMutationReportView(
-                    movements: filteredMovements,
-                    products: menuProvider.products,
-                    onRefresh: () => menuProvider.refreshProducts(),
+                : ValueListenableBuilder<SyncStatusSnapshot>(
+                    valueListenable: menuProvider.syncStatusListenable,
+                    builder: (context, syncSnap, _) =>
+                        AdminStockMutationReportView(
+                          movements: filteredMovements,
+                          products: menuProvider.products,
+                          syncStatus: syncSnap,
+                          onSyncNow: () async {
+                            await menuProvider.syncPendingNow();
+                          },
+                          onRefresh: () => menuProvider.refreshProducts(),
+                        ),
                   ),
           ),
         ],

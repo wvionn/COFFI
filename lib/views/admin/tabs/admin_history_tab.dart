@@ -365,9 +365,7 @@ class _AdminHistoryTabState extends State<AdminHistoryTab> {
                       const SizedBox(height: 6),
                       _buildKeyValueRow(
                         'Tipe Layanan',
-                        order.isDineIn
-                            ? 'Dine-In (${order.tableNumber ?? 'Meja'})'
-                            : (order.isDelivery ? 'Delivery' : 'Takeaway'),
+                        'Antrean ${order.displayQueueNumber} • ${order.orderTypeLabel}',
                       ),
                       if (order.customerName != null &&
                           order.customerName!.trim().isNotEmpty) ...[
@@ -458,11 +456,13 @@ class _AdminHistoryTabState extends State<AdminHistoryTab> {
                   'Subtotal',
                   CurrencyFormatter.format(order.subtotalAmount),
                 ),
-                const SizedBox(height: 5),
-                _buildKeyValueRow(
-                  'Pajak (PB1 10%)',
-                  CurrencyFormatter.format(order.taxAmount),
-                ),
+                if (order.taxAmount > 0) ...[
+                  const SizedBox(height: 5),
+                  _buildKeyValueRow(
+                    order.effectiveTaxLabel,
+                    CurrencyFormatter.format(order.taxAmount),
+                  ),
+                ],
                 const SizedBox(height: 6),
                 _buildKeyValueRow(
                   'Total Pembayaran',

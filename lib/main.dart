@@ -9,6 +9,7 @@ import 'providers/cart_provider.dart';
 import 'providers/menu_provider.dart';
 import 'providers/order_provider.dart';
 import 'providers/table_provider.dart';
+import 'services/store_settings_service.dart';
 import 'services/supabase_service.dart';
 import 'views/auth/welcome_screen.dart';
 
@@ -23,6 +24,7 @@ void main() async {
 
   // Initialize Supabase & Realtime connection
   await SupabaseService.instance.initialize();
+  await StoreSettingsService.instance.load();
 
   runApp(const CoffiApp());
 }
@@ -34,6 +36,7 @@ class CoffiApp extends StatelessWidget {
   Widget build(BuildContext context) {
     return MultiProvider(
       providers: [
+        ChangeNotifierProvider.value(value: StoreSettingsService.instance),
         ChangeNotifierProvider(create: (_) => AuthProvider()),
         ChangeNotifierProvider(create: (_) => TableProvider()),
         ChangeNotifierProvider(create: (_) => MenuProvider()),

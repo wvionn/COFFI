@@ -8,6 +8,7 @@ import '../../providers/auth_provider.dart';
 import '../../providers/cart_provider.dart';
 import '../../providers/menu_provider.dart';
 import '../../providers/order_provider.dart';
+import '../../services/kasir_shift_service.dart';
 import '../admin/admin_main_screen.dart';
 import '../admin/tabs/admin_settings_tab.dart';
 import '../admin/widgets/admin_header.dart';
@@ -32,6 +33,110 @@ class _KasirMainScreenState extends State<KasirMainScreen> {
   int _navIndex =
       1; // 0: Beranda Kasir, 1: Kasir POS, 2: Antrean, 3: Laporan, 4: Pengaturan
   String _selectedCategoryName = 'Semua';
+  bool _shown24HourPrompt = false;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) => _checkShift24Hours());
+  }
+
+  Future<void> _checkShift24Hours() async {
+    await KasirShiftService.instance.load();
+    if (!mounted) return;
+    final shift = KasirShiftService.instance;
+    if (shift.isOver24Hours && !_shown24HourPrompt) {
+      _shown24HourPrompt = true;
+      await _showOver24HoursShiftDialog();
+    }
+  }
+
+  Future<void> _showOver24HoursShiftDialog() async {
+    await showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (dialogCtx) => AlertDialog(
+        backgroundColor: Colors.white,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(22)),
+        title: Row(
+          children: [
+            const Icon(
+              Icons.schedule_rounded,
+              color: Color(0xFFD97706),
+              size: 24,
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Text(
+                'Shift Sudah Lewat 24 Jam',
+                style: GoogleFonts.plusJakartaSans(
+                  fontSize: 16,
+                  fontWeight: FontWeight.w800,
+                  color: AppColors.espressoDark,
+                ),
+              ),
+            ),
+          ],
+        ),
+        content: Text(
+          'Shift kasir sebelumnya belum ditutup selama lebih dari 24 jam. Pilih "Lanjut Shift" untuk meneruskan shift ini, atau "Tutup Shift" terlebih dahulu lalu buka shift baru dengan mengisi modal kas.',
+          style: GoogleFonts.plusJakartaSans(
+            fontSize: 13,
+            height: 1.45,
+            color: AppColors.textSecondary,
+          ),
+        ),
+        actions: [
+          OutlinedButton(
+            style: OutlinedButton.styleFrom(
+              foregroundColor: const Color(0xFF92400E),
+              side: const BorderSide(color: Color(0xFFF59E0B)),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(12),
+              ),
+            ),
+            onPressed: () async {
+              Navigator.pop(dialogCtx);
+              await KasirShiftService.instance.continueShift();
+              if (mounted) {
+                ScaffoldMessenger.of(context).showSnackBar(
+                  const SnackBar(
+                    content: Text('Status shift diperbarui: Lanjut Shift.'),
+                    backgroundColor: Color(0xFF4A2E21),
+                  ),
+                );
+              }
+            },
+            child: Text(
+              'Lanjut Shift',
+              style: GoogleFonts.plusJakartaSans(fontWeight: FontWeight.w800),
+            ),
+          ),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(
+              backgroundColor: AppColors.espressoDark,
+              foregroundColor: Colors.white,
+              elevation: 0,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(12),
+              ),
+            ),
+            onPressed: () {
+              Navigator.pop(dialogCtx);
+              _openKasirReport(
+                openCloseShiftOnStart: true,
+                reopenAfterClose: true,
+              );
+            },
+            child: Text(
+              'Tutup Shift',
+              style: GoogleFonts.plusJakartaSans(fontWeight: FontWeight.w800),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
 
   void _openBarcodeScanner() {
     Navigator.push(
@@ -51,11 +156,19 @@ class _KasirMainScreenState extends State<KasirMainScreen> {
     );
   }
 
-  void _openKasirReport({int initialTabIndex = 0}) {
+  void _openKasirReport({
+    int initialTabIndex = 0,
+    bool openCloseShiftOnStart = false,
+    bool reopenAfterClose = false,
+  }) {
     Navigator.push(
       context,
       MaterialPageRoute(
-        builder: (_) => KasirReportScreen(initialTabIndex: initialTabIndex),
+        builder: (_) => KasirReportScreen(
+          initialTabIndex: initialTabIndex,
+          openCloseShiftOnStart: openCloseShiftOnStart,
+          reopenAfterClose: reopenAfterClose,
+        ),
       ),
     );
   }
@@ -181,6 +294,23 @@ class _KasirMainScreenState extends State<KasirMainScreen> {
                       onOpenBarcodeScanner: _openBarcodeScanner,
                       onOpenAntrean: _openAntrean,
                       onOpenLaporan: () => _openKasirReport(),
+                      onContinueShift: () async {
+                        await KasirShiftService.instance.continueShift();
+                        if (mounted) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            const SnackBar(
+                              content: Text(
+                                'Shift dilanjutkan. Jangan lupa tutup shift setelah selesai.',
+                              ),
+                              backgroundColor: Color(0xFF4A2E21),
+                            ),
+                          );
+                        }
+                      },
+                      onCloseShiftThenReopen: () => _openKasirReport(
+                        openCloseShiftOnStart: true,
+                        reopenAfterClose: true,
+                      ),
                     ),
                   )
                 else ...[

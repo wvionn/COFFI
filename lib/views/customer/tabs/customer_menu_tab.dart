@@ -56,15 +56,18 @@ class _CustomerMenuTabState extends State<CustomerMenuTab> {
     final menu = context.watch<MenuProvider>();
     final cart = context.read<CartProvider>();
 
-    // Dynamic category list from MenuProvider or defaults
+    // Dynamic category list from MenuProvider with Favorit quick-filter
     final categories = [
       'Semua',
+      'Favorit',
       ...menu.categories.map((c) => c.name),
     ];
 
     // Filter products
-    var products = menu.products.where((p) => p.isActive).toList();
-    if (_selectedCategory != 'Semua') {
+    var products = _selectedCategory == 'Favorit'
+        ? menu.favoriteProducts
+        : menu.products.where((p) => p.isActive).toList();
+    if (_selectedCategory != 'Semua' && _selectedCategory != 'Favorit') {
       final selectedCat = menu.categories.where((c) => c.name == _selectedCategory).toList();
       if (selectedCat.isNotEmpty) {
         products = products.where((p) => p.categoryId == selectedCat.first.id).toList();
@@ -184,13 +187,28 @@ class _CustomerMenuTabState extends State<CustomerMenuTab> {
                       ),
                     ),
                     alignment: Alignment.center,
-                    child: Text(
-                      cat,
-                      style: GoogleFonts.plusJakartaSans(
-                        fontSize: 13,
-                        fontWeight: isSelected ? FontWeight.w800 : FontWeight.w600,
-                        color: isSelected ? Colors.white : const Color(0xFF7A5C4A),
-                      ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        if (cat == 'Favorit') ...[
+                          Icon(
+                            Icons.favorite_rounded,
+                            size: 14,
+                            color: isSelected
+                                ? Colors.white
+                                : AppColors.berryRed,
+                          ),
+                          const SizedBox(width: 5),
+                        ],
+                        Text(
+                          cat,
+                          style: GoogleFonts.plusJakartaSans(
+                            fontSize: 13,
+                            fontWeight: isSelected ? FontWeight.w800 : FontWeight.w600,
+                            color: isSelected ? Colors.white : const Color(0xFF7A5C4A),
+                          ),
+                        ),
+                      ],
                     ),
                   ),
                 ),
@@ -205,32 +223,45 @@ class _CustomerMenuTabState extends State<CustomerMenuTab> {
         Expanded(
           child: products.isEmpty
               ? Center(
-                  child: Column(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      const Icon(
-                        Icons.search_off_rounded,
-                        size: 50,
-                        color: AppColors.textMuted,
-                      ),
-                      const SizedBox(height: 10),
-                      Text(
-                        'Tidak ada menu ditemukan',
-                        style: GoogleFonts.plusJakartaSans(
-                          fontSize: 15,
-                          fontWeight: FontWeight.w700,
-                          color: AppColors.textSecondary,
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 28),
+                    child: Column(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        Icon(
+                          _selectedCategory == 'Favorit'
+                              ? Icons.favorite_border_rounded
+                              : Icons.search_off_rounded,
+                          size: 50,
+                          color: _selectedCategory == 'Favorit'
+                              ? AppColors.berryRed.withOpacity(0.65)
+                              : AppColors.textMuted,
                         ),
-                      ),
-                      const SizedBox(height: 4),
-                      Text(
-                        'Coba kata kunci atau kategori lain.',
-                        style: GoogleFonts.plusJakartaSans(
-                          fontSize: 13,
-                          color: AppColors.textMuted,
+                        const SizedBox(height: 10),
+                        Text(
+                          _selectedCategory == 'Favorit'
+                              ? 'Belum ada menu favorit'
+                              : 'Tidak ada menu ditemukan',
+                          textAlign: TextAlign.center,
+                          style: GoogleFonts.plusJakartaSans(
+                            fontSize: 15,
+                            fontWeight: FontWeight.w700,
+                            color: AppColors.textSecondary,
+                          ),
                         ),
-                      ),
-                    ],
+                        const SizedBox(height: 4),
+                        Text(
+                          _selectedCategory == 'Favorit'
+                              ? 'Ketuk lambang love (❤️) pada produk untuk menyimpannya di sini.'
+                              : 'Coba kata kunci atau kategori lain.',
+                          textAlign: TextAlign.center,
+                          style: GoogleFonts.plusJakartaSans(
+                            fontSize: 13,
+                            color: AppColors.textMuted,
+                          ),
+                        ),
+                      ],
+                    ),
                   ),
                 )
               : ListView.builder(

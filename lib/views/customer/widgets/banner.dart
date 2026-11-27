@@ -1,26 +1,28 @@
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 
-class _Promo {
+class _BannerItem {
   final String tag;
   final String title;
   final String subtitle;
+  final String imageAsset;
   final Alignment imageAlignment;
   final Color tint;
 
-  const _Promo({
+  const _BannerItem({
     required this.tag,
     required this.title,
     required this.subtitle,
+    required this.imageAsset,
     required this.imageAlignment,
     required this.tint,
   });
 }
 
-/// Hero promo carousel for the customer dashboard.
+/// Hero highlight carousel for the customer dashboard.
 ///
-/// The background image is text-free; every label is rendered by Flutter so
-/// nothing is duplicated and the copy stays editable.
+/// Each slide renders its own context-matched background asset cleanly behind
+/// Flutter-rendered typography so contrast and copy stay sharp.
 class PromoCarouselBanner extends StatefulWidget {
   final VoidCallback? onTap;
 
@@ -33,29 +35,31 @@ class PromoCarouselBanner extends StatefulWidget {
 class _PromoCarouselBannerState extends State<PromoCarouselBanner> {
   static const double _bannerHeight = 176;
   static const double _shadowRoom = 14;
-  static const String _bgAsset = 'assets/images/promo_banner_bg.png';
 
-  static const List<_Promo> _promos = [
-    _Promo(
-      tag: 'LIMITED TIME',
-      title: 'Buy 1 Get 1 Free!',
-      subtitle: 'Nikmati promo spesial khusus\npengguna aplikasi COFFI.',
+  static const List<_BannerItem> _items = [
+    _BannerItem(
+      tag: 'BEST SELLER',
+      title: 'Signature Coffee',
+      subtitle: 'Racikan espresso pilihan untuk temani harimu.',
+      imageAsset: 'assets/images/banner_signature_coffee.jpg',
       imageAlignment: Alignment.centerRight,
-      tint: Color(0xFF00C853),
+      tint: Color(0xFFB45309),
     ),
-    _Promo(
-      tag: 'WEEKEND SPECIAL',
-      title: 'Diskon 30% Pastry',
-      subtitle: 'Pasangan pas untuk kopi sore\ndengan Butter Croissant.',
-      imageAlignment: Alignment.topRight,
-      tint: Color(0xFFFF9800),
+    _BannerItem(
+      tag: 'FRESH BAKED',
+      title: 'Pastry Hangat Setiap Hari',
+      subtitle: 'Pasangan pas untuk kopi sore dengan Almond Croissant.',
+      imageAsset: 'assets/images/banner_fresh_pastry.jpg',
+      imageAlignment: Alignment.centerRight,
+      tint: Color(0xFFD97706),
     ),
-    _Promo(
-      tag: 'FREE DELIVERY',
-      title: 'Gratis Ongkir Outlet',
-      subtitle: 'Pesan antar radius 3 km dari\noutlet Senopati & SCBD.',
-      imageAlignment: Alignment.bottomRight,
-      tint: Color(0xFF29B6F6),
+    _BannerItem(
+      tag: 'LEBIH CEPAT',
+      title: 'Pesan Tanpa Antre',
+      subtitle: 'Order langsung dari aplikasi, ambil saat nomor dipanggil.',
+      imageAsset: 'assets/images/banner_order_fast.jpg',
+      imageAlignment: Alignment.centerRight,
+      tint: Color(0xFF0D9488),
     ),
   ];
 
@@ -74,7 +78,7 @@ class _PromoCarouselBannerState extends State<PromoCarouselBanner> {
       height: _bannerHeight + _shadowRoom * 2,
       child: PageView.builder(
         controller: _pageController,
-        itemCount: _promos.length,
+        itemCount: _items.length,
         onPageChanged: (index) => setState(() => _activePage = index),
         itemBuilder: (context, index) => Padding(
           // Vertical room keeps the drop shadow from being clipped by PageView.
@@ -82,13 +86,13 @@ class _PromoCarouselBannerState extends State<PromoCarouselBanner> {
             horizontal: 20,
             vertical: _shadowRoom,
           ),
-          child: _buildCard(_promos[index]),
+          child: _buildCard(_items[index]),
         ),
       ),
     );
   }
 
-  Widget _buildCard(_Promo promo) {
+  Widget _buildCard(_BannerItem item) {
     return DecoratedBox(
       decoration: BoxDecoration(
         borderRadius: BorderRadius.circular(24),
@@ -109,11 +113,11 @@ class _PromoCarouselBannerState extends State<PromoCarouselBanner> {
             child: Stack(
               fit: StackFit.expand,
               children: [
-                // Text-free background (falls back to a warm gradient).
+                // Context-matched background photo (falls back to a warm gradient).
                 Image.asset(
-                  _bgAsset,
+                  item.imageAsset,
                   fit: BoxFit.cover,
-                  alignment: promo.imageAlignment,
+                  alignment: item.imageAlignment,
                   errorBuilder: (_, __, ___) => const DecoratedBox(
                     decoration: BoxDecoration(
                       gradient: LinearGradient(
@@ -129,18 +133,18 @@ class _PromoCarouselBannerState extends State<PromoCarouselBanner> {
                   ),
                 ),
 
-                // Left-to-right scrim so text stays readable.
+                // Left-to-right scrim so overlaid text stays crisp and legible.
                 DecoratedBox(
                   decoration: BoxDecoration(
                     gradient: LinearGradient(
                       begin: Alignment.centerLeft,
                       end: Alignment.centerRight,
                       colors: [
-                        Colors.black.withOpacity(0.62),
-                        Colors.black.withOpacity(0.18),
+                        Colors.black.withOpacity(0.68),
+                        Colors.black.withOpacity(0.24),
                         Colors.transparent,
                       ],
-                      stops: const [0.0, 0.55, 1.0],
+                      stops: const [0.0, 0.56, 1.0],
                     ),
                   ),
                 ),
@@ -156,11 +160,11 @@ class _PromoCarouselBannerState extends State<PromoCarouselBanner> {
                           vertical: 4,
                         ),
                         decoration: BoxDecoration(
-                          color: promo.tint,
+                          color: item.tint,
                           borderRadius: BorderRadius.circular(20),
                         ),
                         child: Text(
-                          promo.tag,
+                          item.tag,
                           style: GoogleFonts.plusJakartaSans(
                             fontSize: 10,
                             fontWeight: FontWeight.w800,
@@ -171,31 +175,34 @@ class _PromoCarouselBannerState extends State<PromoCarouselBanner> {
                       ),
                       const Spacer(),
                       Text(
-                        promo.title,
+                        item.title,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: GoogleFonts.plusJakartaSans(
-                          fontSize: 22,
+                          fontSize: 20,
                           fontWeight: FontWeight.w800,
                           letterSpacing: -0.4,
                           color: Colors.white,
                         ),
                       ),
                       const SizedBox(height: 4),
-                      Text(
-                        promo.subtitle,
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                        style: GoogleFonts.plusJakartaSans(
-                          fontSize: 12,
-                          fontWeight: FontWeight.w500,
-                          height: 1.35,
-                          color: Colors.white.withOpacity(0.88),
+                      Padding(
+                        padding: const EdgeInsets.only(right: 56),
+                        child: Text(
+                          item.subtitle,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: GoogleFonts.plusJakartaSans(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w500,
+                            height: 1.35,
+                            color: Colors.white.withOpacity(0.9),
+                          ),
                         ),
                       ),
                       const SizedBox(height: 12),
                       Row(
-                        children: List.generate(_promos.length, (i) {
+                        children: List.generate(_items.length, (i) {
                           final active = _activePage == i;
                           return AnimatedContainer(
                             duration: const Duration(milliseconds: 250),

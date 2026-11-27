@@ -5,6 +5,7 @@ import '../../../core/constants/app_colors.dart';
 import '../../../core/utils/currency_formatter.dart';
 import '../../../models/product_model.dart';
 import '../../../providers/cart_provider.dart';
+import 'favorite_heart_button.dart';
 
 class CustomerProductCustomizationSheet extends StatefulWidget {
   final ProductModel product;
@@ -147,6 +148,18 @@ class _CustomerProductCustomizationSheetState
                           ),
                         ),
                       ),
+
+                      // Love Favorite Button on top right
+                      Positioned(
+                        top: 14,
+                        right: 14,
+                        child: FavoriteHeartButton(
+                          productId: widget.product.id,
+                          productName: widget.product.name,
+                          size: 36,
+                          iconSize: 20,
+                        ),
+                      ),
                     ],
                   ),
 
@@ -173,9 +186,9 @@ class _CustomerProductCustomizationSheetState
                             ),
                             const SizedBox(width: 12),
                             Text(
-                              CurrencyFormatter.formatK(widget.product.price),
+                              formatRupiah(widget.product.price),
                               style: GoogleFonts.plusJakartaSans(
-                                fontSize: 20,
+                                fontSize: 18,
                                 fontWeight: FontWeight.w800,
                                 letterSpacing: -0.3,
                                 color: AppColors.figmaCoffee,
@@ -348,7 +361,7 @@ class _CustomerProductCustomizationSheetState
                         ),
                       ),
                       Text(
-                        CurrencyFormatter.formatK(_calculatedUnitPrice),
+                        formatRupiah(_calculatedUnitPrice),
                         style: GoogleFonts.plusJakartaSans(
                           fontSize: 17,
                           fontWeight: FontWeight.w800,

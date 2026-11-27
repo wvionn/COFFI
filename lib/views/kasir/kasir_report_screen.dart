@@ -1,57 +1,28 @@
-import 'dart:convert';
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
-import 'package:shared_preferences/shared_preferences.dart';
 import '../../core/constants/app_colors.dart';
 import '../../core/utils/currency_formatter.dart';
-import '../../models/order_model.dart';
+import '../../models/product_model.dart';
 import '../../providers/auth_provider.dart';
+import '../../providers/menu_provider.dart';
 import '../../providers/order_provider.dart';
-import 'widgets/receipt_dialog.dart';
-
-enum _KasirReportTab { ringkasan, riwayat }
-
-class _PettyCashEntry {
-  final String id;
-  final String note;
-  final double amount;
-  final String time;
-
-  const _PettyCashEntry({
-    required this.id,
-    required this.note,
-    required this.amount,
-    required this.time,
-  });
-
-  Map<String, dynamic> toJson() => {
-        'id': id,
-        'note': note,
-        'amount': amount,
-        'time': time,
-      };
-
-  factory _PettyCashEntry.fromJson(Map<String, dynamic> json) {
-    return _PettyCashEntry(
-      id: json['id']?.toString() ?? '',
-      note: json['note']?.toString() ?? 'Pengeluaran',
-      amount: (json['amount'] as num?)?.toDouble() ?? 0.0,
-      time: json['time']?.toString() ?? '00:00',
-    );
-  }
-}
+import '../../services/kasir_shift_service.dart';
+import '../../services/local_sync_store.dart';
+import '../../services/store_settings_service.dart';
+import '../admin/widgets/admin_stock_mutation_report_view.dart';
 
 class KasirReportScreen extends StatefulWidget {
-  final int initialTabIndex; // 0 = Ringkasan Shift, 1 = Riwayat Hari Ini
+  final int initialTabIndex;
   final bool openCloseShiftOnStart;
+  final bool reopenAfterClose;
 
   const KasirReportScreen({
     super.key,
     this.initialTabIndex = 0,
     this.openCloseShiftOnStart = false,
+    this.reopenAfterClose = false,
   });
 
   @override
@@ -59,93 +30,53 @@ class KasirReportScreen extends StatefulWidget {
 }
 
 class _KasirReportScreenState extends State<KasirReportScreen> {
-  _KasirReportTab? _activeTabField;
-  final TextEditingController _searchController = TextEditingController();
-  String? _filterKey; // null = Semua, 'cash', 'qris', 'transfer', 'selesai', 'dibatalkan'
-
-  // Shift Cash Drawer State (persisted per calendar day)
-  double _openingCash = 200000;
-  double? _countedPhysicalCash;
-  List<_PettyCashEntry> _cashOutEntries = [];
-
-  _KasirReportTab get _activeTab =>
-      _activeTabField ??
-      (widget.initialTabIndex == 1
-          ? _KasirReportTab.riwayat
-          : _KasirReportTab.ringkasan);
-  set _activeTab(_KasirReportTab val) => _activeTabField = val;
-
-  String get _todayPrefsKey {
-    final now = DateTime.now();
-    return 'kasir_shift_${now.year}_${now.month}_${now.day}';
-  }
+  final KasirShiftService _shiftService = KasirShiftService.instance;
+  late int _activeTabIndex;
+  String? _mutationTypeFilter;
+  final TextEditingController _mutationSearchController =
+      TextEditingController();
 
   @override
   void initState() {
     super.initState();
-    _activeTabField = widget.initialTabIndex == 1
-        ? _KasirReportTab.riwayat
-        : _KasirReportTab.ringkasan;
+    _activeTabIndex = widget.initialTabIndex.clamp(0, 1);
     WidgetsBinding.instance.addPostFrameCallback((_) async {
-      await _loadShiftState();
+      await _shiftService.load();
       if (!mounted) return;
       final orderProvider = context.read<OrderProvider>();
-      await orderProvider.refreshOrders();
+      final menuProvider = context.read<MenuProvider>();
+      await Future.wait([
+        orderProvider.refreshOrders(),
+        menuProvider.refreshProducts(),
+      ]);
       if (!mounted) return;
       if (widget.openCloseShiftOnStart) {
         final cashSales = orderProvider.orders
-            .where((o) =>
-                _isToday(o.createdAt) &&
-                !o.isCancelled &&
-                !o.isWaitingValidation &&
-                o.isCashPayment)
+            .where(
+              (o) =>
+                  _isToday(o.createdAt) &&
+                  !o.isCancelled &&
+                  !o.isWaitingValidation &&
+                  o.isCashPayment,
+            )
             .fold<double>(0.0, (sum, o) => sum + o.totalAmount);
-        final totalCashOut = _cashOutEntries.fold<double>(
-          0.0,
-          (sum, e) => sum + e.amount,
-        );
-        _showCloseShiftSheet(_openingCash + cashSales - totalCashOut);
+        if (_shiftService.isClosed && widget.reopenAfterClose) {
+          _showOpenNewShiftSheet();
+        } else {
+          _showCloseShiftSheet(
+            _shiftService.openingCash + cashSales - _shiftService.totalCashOut,
+            promptNewShiftAfterClose:
+                widget.reopenAfterClose || _shiftService.isOver24Hours,
+          );
+        }
       }
     });
   }
 
   @override
   void dispose() {
-    _searchController.dispose();
+    _mutationSearchController.dispose();
     super.dispose();
-  }
-
-  Future<void> _loadShiftState() async {
-    try {
-      final prefs = await SharedPreferences.getInstance();
-      final raw = prefs.getString(_todayPrefsKey);
-      if (raw != null && raw.isNotEmpty) {
-        final decoded = jsonDecode(raw) as Map<String, dynamic>;
-        if (!mounted) return;
-        setState(() {
-          _openingCash = (decoded['opening_cash'] as num?)?.toDouble() ?? 200000;
-          _countedPhysicalCash =
-              (decoded['counted_physical_cash'] as num?)?.toDouble();
-          final rawEntries = (decoded['cash_out'] as List?) ?? [];
-          _cashOutEntries = rawEntries
-              .whereType<Map<String, dynamic>>()
-              .map(_PettyCashEntry.fromJson)
-              .toList();
-        });
-      }
-    } catch (_) {}
-  }
-
-  Future<void> _saveShiftState() async {
-    try {
-      final prefs = await SharedPreferences.getInstance();
-      final payload = {
-        'opening_cash': _openingCash,
-        'counted_physical_cash': _countedPhysicalCash,
-        'cash_out': _cashOutEntries.map((e) => e.toJson()).toList(),
-      };
-      await prefs.setString(_todayPrefsKey, jsonEncode(payload));
-    } catch (_) {}
   }
 
   bool _isToday(DateTime dt) {
@@ -159,7 +90,7 @@ class _KasirReportScreenState extends State<KasirReportScreen> {
 
   void _showOpeningCashSheet() {
     final ctrl = TextEditingController(
-      text: CurrencyFormatter.formatNumber(_openingCash),
+      text: CurrencyFormatter.formatNumber(_shiftService.openingCash),
     );
     showModalBottomSheet(
       context: context,
@@ -226,14 +157,120 @@ class _KasirReportScreenState extends State<KasirReportScreen> {
                     ),
                   ),
                   onPressed: () {
-                    setState(() {
-                      _openingCash = CurrencyFormatter.parse(ctrl.text);
-                    });
-                    _saveShiftState();
+                    _shiftService.updateOpeningCash(
+                      CurrencyFormatter.parse(ctrl.text),
+                    );
                     Navigator.pop(ctx);
                   },
                   child: Text(
                     'Simpan Modal Awal',
+                    style: GoogleFonts.plusJakartaSans(
+                      fontSize: 13.5,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  void _showOpenNewShiftSheet() {
+    final ctrl = TextEditingController(
+      text: CurrencyFormatter.formatNumber(200000),
+    );
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (ctx) => Container(
+        decoration: const BoxDecoration(
+          color: Colors.white,
+          borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+        ),
+        padding: EdgeInsets.fromLTRB(
+          20,
+          12,
+          20,
+          MediaQuery.of(ctx).viewInsets.bottom + 24,
+        ),
+        child: SafeArea(
+          top: false,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              _sheetHandle(),
+              const SizedBox(height: 16),
+              Text(
+                'Buka Shift Baru & Isi Kas',
+                style: GoogleFonts.plusJakartaSans(
+                  fontSize: 16.5,
+                  fontWeight: FontWeight.w800,
+                  color: const Color(0xFF4A2E21),
+                ),
+              ),
+              const SizedBox(height: 4),
+              Text(
+                'Shift sebelumnya sudah ditutup. Masukkan modal kas awal untuk memulai shift baru.',
+                style: GoogleFonts.plusJakartaSans(
+                  fontSize: 12,
+                  color: const Color(0xFF9C7F6C),
+                ),
+              ),
+              const SizedBox(height: 14),
+              Text(
+                'Modal Awal Kas Shift Baru (Rp)',
+                style: GoogleFonts.plusJakartaSans(
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w700,
+                  color: const Color(0xFF4A2E21),
+                ),
+              ),
+              const SizedBox(height: 6),
+              TextField(
+                controller: ctrl,
+                keyboardType: TextInputType.number,
+                inputFormatters: [ThousandsSeparatorInputFormatter()],
+                style: GoogleFonts.plusJakartaSans(
+                  fontSize: 16,
+                  fontWeight: FontWeight.w800,
+                  color: const Color(0xFF4A2E21),
+                ),
+                decoration: _inputDeco(prefix: 'Rp ', hint: '200.000'),
+              ),
+              const SizedBox(height: 16),
+              SizedBox(
+                width: double.infinity,
+                child: ElevatedButton.icon(
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: const Color(0xFF4A2E21),
+                    foregroundColor: Colors.white,
+                    elevation: 0,
+                    padding: const EdgeInsets.symmetric(vertical: 14),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(14),
+                    ),
+                  ),
+                  icon: const Icon(Icons.lock_open_rounded, size: 18),
+                  onPressed: () {
+                    final amount = CurrencyFormatter.parse(ctrl.text);
+                    _shiftService.openNewShift(amount);
+                    Navigator.pop(ctx);
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      SnackBar(
+                        content: Text(
+                          'Shift baru dibuka dengan modal ${CurrencyFormatter.format(amount)}.',
+                        ),
+                        backgroundColor: const Color(0xFF16A34A),
+                      ),
+                    );
+                  },
+                  label: Text(
+                    'Buka Shift Baru',
                     style: GoogleFonts.plusJakartaSans(
                       fontSize: 13.5,
                       fontWeight: FontWeight.w800,
@@ -294,7 +331,9 @@ class _KasirReportScreenState extends State<KasirReportScreen> {
               const SizedBox(height: 14),
               TextField(
                 controller: noteCtrl,
-                decoration: _inputDeco(hint: 'Keterangan (misal: Beli Es Batu)'),
+                decoration: _inputDeco(
+                  hint: 'Keterangan (misal: Beli Es Batu)',
+                ),
               ),
               const SizedBox(height: 10),
               TextField(
@@ -325,18 +364,14 @@ class _KasirReportScreenState extends State<KasirReportScreen> {
                     final amt = CurrencyFormatter.parse(amountCtrl.text);
                     final note = noteCtrl.text.trim();
                     if (amt <= 0) return;
-                    setState(() {
-                      _cashOutEntries.insert(
-                        0,
-                        _PettyCashEntry(
-                          id: DateTime.now().millisecondsSinceEpoch.toString(),
-                          note: note.isEmpty ? 'Pengeluaran Operasional' : note,
-                          amount: amt,
-                          time: DateFormat('HH:mm').format(DateTime.now()),
-                        ),
-                      );
-                    });
-                    _saveShiftState();
+                    _shiftService.addCashOut(
+                      ShiftPettyCashEntry(
+                        id: DateTime.now().millisecondsSinceEpoch.toString(),
+                        note: note.isEmpty ? 'Pengeluaran Operasional' : note,
+                        amount: amt,
+                        time: DateFormat('HH:mm').format(DateTime.now()),
+                      ),
+                    );
                     Navigator.pop(ctx);
                   },
                   child: Text(
@@ -355,9 +390,14 @@ class _KasirReportScreenState extends State<KasirReportScreen> {
     );
   }
 
-  void _showCloseShiftSheet(double expectedCash) {
+  void _showCloseShiftSheet(
+    double expectedCash, {
+    bool promptNewShiftAfterClose = false,
+  }) {
     final ctrl = TextEditingController(
-      text: CurrencyFormatter.formatNumber(_countedPhysicalCash ?? expectedCash),
+      text: CurrencyFormatter.formatNumber(
+        _shiftService.countedPhysicalCash ?? expectedCash,
+      ),
     );
 
     showModalBottomSheet(
@@ -423,8 +463,8 @@ class _KasirReportScreenState extends State<KasirReportScreen> {
                             valueColor: isBalanced
                                 ? const Color(0xFF16A34A)
                                 : (diff < 0
-                                    ? const Color(0xFFDC2626)
-                                    : const Color(0xFF2563EB)),
+                                      ? const Color(0xFFDC2626)
+                                      : const Color(0xFF2563EB)),
                           ),
                         ],
                       ),
@@ -465,11 +505,11 @@ class _KasirReportScreenState extends State<KasirReportScreen> {
                           ),
                         ),
                         onPressed: () {
-                          setState(() {
-                            _countedPhysicalCash =
-                                CurrencyFormatter.parse(ctrl.text);
-                          });
-                          _saveShiftState();
+                          final physical = CurrencyFormatter.parse(ctrl.text);
+                          final shouldOpenNew =
+                              promptNewShiftAfterClose ||
+                              _shiftService.isOver24Hours;
+                          _shiftService.closeShift(physical);
                           Navigator.pop(ctx);
                           ScaffoldMessenger.of(context).showSnackBar(
                             SnackBar(
@@ -483,6 +523,9 @@ class _KasirReportScreenState extends State<KasirReportScreen> {
                                   : const Color(0xFF4A2E21),
                             ),
                           );
+                          if (shouldOpenNew) {
+                            _showOpenNewShiftSheet();
+                          }
                         },
                         child: Text(
                           'Simpan Rekap Kas Shift',
@@ -503,240 +546,6 @@ class _KasirReportScreenState extends State<KasirReportScreen> {
     );
   }
 
-  void _showTransactionDetailSheet(OrderModel order) {
-    final dateFmt = DateFormat('dd MMM yyyy, HH:mm');
-    showModalBottomSheet(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: Colors.transparent,
-      builder: (ctx) => Container(
-        decoration: const BoxDecoration(
-          color: Colors.white,
-          borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
-        ),
-        padding: const EdgeInsets.fromLTRB(20, 12, 20, 24),
-        child: SafeArea(
-          top: false,
-          child: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                _sheetHandle(),
-                const SizedBox(height: 16),
-                Row(
-                  children: [
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            order.invoiceNumber.startsWith('#')
-                                ? order.invoiceNumber
-                                : '#${order.invoiceNumber}',
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: GoogleFonts.plusJakartaSans(
-                              fontSize: 16.5,
-                              fontWeight: FontWeight.w800,
-                              color: const Color(0xFF2B1B12),
-                            ),
-                          ),
-                          Text(
-                            '${dateFmt.format(order.createdAt)} • ${order.paymentMethodLabel}',
-                            style: GoogleFonts.plusJakartaSans(
-                              fontSize: 12,
-                              color: const Color(0xFF9C7F6C),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                    _statusBadge(order),
-                  ],
-                ),
-                const SizedBox(height: 12),
-                Container(
-                  padding: const EdgeInsets.all(12),
-                  decoration: BoxDecoration(
-                    color: const Color(0xFFFAF6F0),
-                    borderRadius: BorderRadius.circular(14),
-                    border: Border.all(color: const Color(0xFFEFE5DB)),
-                  ),
-                  child: Column(
-                    children: [
-                      _kvRow(
-                        'Pelanggan',
-                        order.customerName?.isNotEmpty == true
-                            ? order.customerName!
-                            : 'Pelanggan',
-                      ),
-                      const SizedBox(height: 5),
-                      _kvRow(
-                        'Tipe Layanan',
-                        order.isDineIn
-                            ? 'Dine-In (${order.tableNumber ?? "Meja"})'
-                            : (order.isDelivery ? 'Delivery' : 'Takeaway'),
-                      ),
-                      const SizedBox(height: 5),
-                      _kvRow('Kasir', order.cashierName ?? 'Kasir COFFI'),
-                    ],
-                  ),
-                ),
-                const SizedBox(height: 12),
-                Text(
-                  'RINCIAN ITEM (${order.items.length})',
-                  style: GoogleFonts.plusJakartaSans(
-                    fontSize: 11,
-                    fontWeight: FontWeight.w800,
-                    letterSpacing: 0.7,
-                    color: const Color(0xFF9C7F6C),
-                  ),
-                ),
-                const SizedBox(height: 8),
-                ...order.items.map(
-                  (item) => Padding(
-                    padding: const EdgeInsets.only(bottom: 7),
-                    child: Row(
-                      children: [
-                        Text(
-                          '${item.quantity}x',
-                          style: GoogleFonts.plusJakartaSans(
-                            fontSize: 12.5,
-                            fontWeight: FontWeight.w800,
-                            color: const Color(0xFF4A2E21),
-                          ),
-                        ),
-                        const SizedBox(width: 8),
-                        Expanded(
-                          child: Text(
-                            item.productName,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: GoogleFonts.plusJakartaSans(
-                              fontSize: 13,
-                              fontWeight: FontWeight.w600,
-                              color: const Color(0xFF2B1B12),
-                            ),
-                          ),
-                        ),
-                        Text(
-                          CurrencyFormatter.format(item.subtotal),
-                          style: GoogleFonts.plusJakartaSans(
-                            fontSize: 12.5,
-                            fontWeight: FontWeight.w700,
-                            color: const Color(0xFF4A2E21),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-                const Divider(height: 20, color: Color(0xFFEFE5DB)),
-                _kvRow('Subtotal', CurrencyFormatter.format(order.subtotalAmount)),
-                const SizedBox(height: 4),
-                _kvRow('PB1 (10%)', CurrencyFormatter.format(order.taxAmount)),
-                const SizedBox(height: 6),
-                _kvRow(
-                  'Total Bayar',
-                  CurrencyFormatter.format(order.totalAmount),
-                  isBold: true,
-                ),
-                const SizedBox(height: 16),
-                Row(
-                  children: [
-                    Expanded(
-                      child: OutlinedButton.icon(
-                        onPressed: () async {
-                          final buf = StringBuffer()
-                            ..writeln('COFFI POS - STRUK')
-                            ..writeln('No: ${order.invoiceNumber}')
-                            ..writeln('Waktu: ${dateFmt.format(order.createdAt)}')
-                            ..writeln('Metode: ${order.paymentMethodLabel}');
-                          for (final i in order.items) {
-                            buf.writeln(
-                              '${i.quantity}x ${i.productName} = ${CurrencyFormatter.format(i.subtotal)}',
-                            );
-                          }
-                          buf.writeln(
-                            'TOTAL: ${CurrencyFormatter.format(order.totalAmount)}',
-                          );
-                          await Clipboard.setData(
-                            ClipboardData(text: buf.toString()),
-                          );
-                          if (ctx.mounted) Navigator.pop(ctx);
-                          if (mounted) {
-                            ScaffoldMessenger.of(context).showSnackBar(
-                              const SnackBar(
-                                content: Text('Struk disalin ke clipboard.'),
-                                backgroundColor: Color(0xFF4A2E21),
-                              ),
-                            );
-                          }
-                        },
-                        icon: const Icon(Icons.copy_rounded, size: 16),
-                        label: const FittedBox(
-                          fit: BoxFit.scaleDown,
-                          child: Text('Salin Struk'),
-                        ),
-                        style: OutlinedButton.styleFrom(
-                          foregroundColor: const Color(0xFF4A2E21),
-                          side: const BorderSide(color: Color(0xFFE5D7C9)),
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 10,
-                            vertical: 12,
-                          ),
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(14),
-                          ),
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: ElevatedButton.icon(
-                        onPressed: () {
-                          Navigator.pop(ctx);
-                          showDialog(
-                            context: context,
-                            builder: (_) => ReceiptDialog(
-                              order: order,
-                              paymentMethod: order.paymentMethodLabel,
-                              amountPaid: order.totalAmount,
-                              changeAmount: 0,
-                              onNewTransaction: () {},
-                            ),
-                          );
-                        },
-                        icon: const Icon(Icons.print_rounded, size: 16),
-                        label: const FittedBox(
-                          fit: BoxFit.scaleDown,
-                          child: Text('Lihat Struk'),
-                        ),
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: const Color(0xFF4A2E21),
-                          foregroundColor: Colors.white,
-                          elevation: 0,
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 10,
-                            vertical: 12,
-                          ),
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(14),
-                          ),
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-
   // =========================================================================
   // MAIN BUILD
   // =========================================================================
@@ -745,23 +554,25 @@ class _KasirReportScreenState extends State<KasirReportScreen> {
   Widget build(BuildContext context) {
     final auth = context.watch<AuthProvider>();
     final orderProvider = context.watch<OrderProvider>();
+    final menuProvider = context.watch<MenuProvider>();
 
     final cashierName = (auth.currentProfile?.fullName ?? 'Kasir COFFI')
         .replaceAll(RegExp(r'\s*\(.*?\)'), '')
         .trim();
 
-    final todayAllOrders = orderProvider.orders
-        .where((o) => _isToday(o.createdAt))
-        .toList()
-      ..sort((a, b) => b.createdAt.compareTo(a.createdAt));
+    final todayAllOrders =
+        orderProvider.orders.where((o) => _isToday(o.createdAt)).toList()
+          ..sort((a, b) => b.createdAt.compareTo(a.createdAt));
 
     final todayValidOrders = todayAllOrders
         .where((o) => !o.isCancelled && !o.isWaitingValidation)
         .toList();
-    final todayCancelledOrders =
-        todayAllOrders.where((o) => o.isCancelled).toList();
-    final todayCompletedOrders =
-        todayAllOrders.where((o) => o.isCompleted).toList();
+    final todayCancelledOrders = todayAllOrders
+        .where((o) => o.isCancelled)
+        .toList();
+    final todayCompletedOrders = todayAllOrders
+        .where((o) => o.isCompleted)
+        .toList();
     final todayActiveOrders = todayAllOrders
         .where((o) => !o.isCancelled && !o.isCompleted)
         .toList();
@@ -782,8 +593,9 @@ class _KasirReportScreenState extends State<KasirReportScreen> {
       0,
       (sum, o) => sum + o.items.fold(0, (s, i) => s + i.quantity),
     );
-    final avgOrderValue =
-        todayValidOrders.isEmpty ? 0.0 : totalSales / todayValidOrders.length;
+    final avgOrderValue = todayValidOrders.isEmpty
+        ? 0.0
+        : totalSales / todayValidOrders.length;
     final cancelledTotal = todayCancelledOrders.fold<double>(
       0.0,
       (sum, o) => sum + o.totalAmount,
@@ -792,9 +604,11 @@ class _KasirReportScreenState extends State<KasirReportScreen> {
     // Payment method breakdown
     final cashOrders = todayValidOrders.where((o) => o.isCashPayment).toList();
     final qrisOrders = todayValidOrders
-        .where((o) =>
-            o.resolvedPaymentMethod == 'qris' ||
-            o.resolvedPaymentMethod == 'cashless')
+        .where(
+          (o) =>
+              o.resolvedPaymentMethod == 'qris' ||
+              o.resolvedPaymentMethod == 'cashless',
+        )
         .toList();
     final transferOrders = todayValidOrders
         .where((o) => o.resolvedPaymentMethod == 'transfer')
@@ -802,20 +616,14 @@ class _KasirReportScreenState extends State<KasirReportScreen> {
 
     final cashTotal = cashOrders.fold<double>(0.0, (s, o) => s + o.totalAmount);
     final qrisTotal = qrisOrders.fold<double>(0.0, (s, o) => s + o.totalAmount);
-    final transferTotal =
-        transferOrders.fold<double>(0.0, (s, o) => s + o.totalAmount);
-
-    // Cash drawer calculation
-    final totalCashOut = _cashOutEntries.fold<double>(
+    final transferTotal = transferOrders.fold<double>(
       0.0,
-      (sum, e) => sum + e.amount,
+      (s, o) => s + o.totalAmount,
     );
-    final expectedCash = _openingCash + cashTotal - totalCashOut;
 
-    // Order type breakdown
+    // Order type breakdown (Dine-In & Takeaway)
     final dineInOrders = todayValidOrders.where((o) => o.isDineIn).toList();
-    final takeawayOrders = todayValidOrders.where((o) => o.isTakeaway).toList();
-    final deliveryOrders = todayValidOrders.where((o) => o.isDelivery).toList();
+    final takeawayOrders = todayValidOrders.where((o) => !o.isDineIn).toList();
 
     // Top products today
     final Map<String, ({int qty, double rev})> itemSalesMap = {};
@@ -831,50 +639,32 @@ class _KasirReportScreenState extends State<KasirReportScreen> {
     final topProducts = itemSalesMap.entries.toList()
       ..sort((a, b) => b.value.qty.compareTo(a.value.qty));
 
-    // Filtered transactions for Riwayat Hari Ini tab
-    final query = _searchController.text.trim().toLowerCase();
-    final filteredTodayOrders = todayAllOrders.where((o) {
-      if (_filterKey == 'cash' && !o.isCashPayment) return false;
-      if (_filterKey == 'qris' &&
-          o.resolvedPaymentMethod != 'qris' &&
-          o.resolvedPaymentMethod != 'cashless') {
-        return false;
-      }
-      if (_filterKey == 'transfer' && o.resolvedPaymentMethod != 'transfer') {
-        return false;
-      }
-      if (_filterKey == 'selesai' && !o.isCompleted) return false;
-      if (_filterKey == 'dibatalkan' && !o.isCancelled) return false;
-      if (query.isNotEmpty) {
-        return o.invoiceNumber.toLowerCase().contains(query) ||
-            (o.customerName?.toLowerCase().contains(query) ?? false) ||
-            o.paymentMethodLabel.toLowerCase().contains(query) ||
-            o.items.any((i) => i.productName.toLowerCase().contains(query));
-      }
-      return true;
-    }).toList();
-
     final dateLabel = DateFormat('EEE, dd MMM yyyy').format(DateTime.now());
 
-    return Scaffold(
-      backgroundColor: const Color(0xFFFAF6F0),
-      body: Column(
-        children: [
-          // Top White Header
-          Container(
-            decoration: const BoxDecoration(
-              color: Colors.white,
-              border: Border(
-                bottom: BorderSide(color: Color(0xFFEFE6DC), width: 1),
-              ),
-            ),
-            child: SafeArea(
-              bottom: false,
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(12, 10, 14, 14),
-                child: Column(
-                  children: [
-                    Row(
+    return ListenableBuilder(
+      listenable: _shiftService,
+      builder: (context, _) {
+        final totalCashOut = _shiftService.totalCashOut;
+        final expectedCash =
+            _shiftService.openingCash + cashTotal - totalCashOut;
+
+        return Scaffold(
+          backgroundColor: const Color(0xFFFAF6F0),
+          body: Column(
+            children: [
+              // Top White Header
+              Container(
+                decoration: const BoxDecoration(
+                  color: Colors.white,
+                  border: Border(
+                    bottom: BorderSide(color: Color(0xFFEFE6DC), width: 1),
+                  ),
+                ),
+                child: SafeArea(
+                  bottom: false,
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(12, 10, 14, 14),
+                    child: Row(
                       children: [
                         IconButton(
                           onPressed: () => Navigator.pop(context),
@@ -912,7 +702,12 @@ class _KasirReportScreenState extends State<KasirReportScreen> {
                         ),
                         IconButton(
                           tooltip: 'Muat ulang laporan',
-                          onPressed: () => orderProvider.refreshOrders(),
+                          onPressed: () async {
+                            await Future.wait([
+                              orderProvider.refreshOrders(),
+                              menuProvider.refreshProducts(),
+                            ]);
+                          },
                           icon: const Icon(
                             Icons.refresh_rounded,
                             color: Color(0xFF4A2E21),
@@ -920,112 +715,88 @@ class _KasirReportScreenState extends State<KasirReportScreen> {
                         ),
                       ],
                     ),
-                    const SizedBox(height: 10),
-                    // 2-Tab Segmented Switcher
-                    Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 4),
-                      child: Container(
-                        padding: const EdgeInsets.all(4),
-                        decoration: BoxDecoration(
-                          color: const Color(0xFFEDE4DA),
-                          borderRadius: BorderRadius.circular(24),
-                        ),
-                        child: Row(
-                          children: [
-                            _buildTabPill(
-                              label: 'Ringkasan Shift',
-                              tab: _KasirReportTab.ringkasan,
-                            ),
-                            _buildTabPill(
-                              label: 'Riwayat Hari Ini (${todayAllOrders.length})',
-                              tab: _KasirReportTab.riwayat,
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                  ],
+                  ),
                 ),
               ),
-            ),
-          ),
 
-          // Active Tab Body
-          Expanded(
-            child: RefreshIndicator(
-              color: const Color(0xFF4A2E21),
-              onRefresh: () => orderProvider.refreshOrders(),
-              child: _activeTab == _KasirReportTab.ringkasan
-                  ? _buildSummaryBody(
-                      totalSales: totalSales,
-                      totalSubtotal: totalSubtotal,
-                      totalTax: totalTax,
-                      totalItemsSold: totalItemsSold,
-                      avgOrderValue: avgOrderValue,
-                      validCount: todayValidOrders.length,
-                      completedCount: todayCompletedOrders.length,
-                      activeCount: todayActiveOrders.length,
-                      cancelledCount: todayCancelledOrders.length,
-                      cancelledTotal: cancelledTotal,
-                      cashTotal: cashTotal,
-                      cashCount: cashOrders.length,
-                      qrisTotal: qrisTotal,
-                      qrisCount: qrisOrders.length,
-                      transferTotal: transferTotal,
-                      transferCount: transferOrders.length,
-                      totalCashOut: totalCashOut,
-                      expectedCash: expectedCash,
-                      dineInCount: dineInOrders.length,
-                      dineInTotal: dineInOrders.fold(0.0, (s, o) => s + o.totalAmount),
-                      takeawayCount: takeawayOrders.length,
-                      takeawayTotal: takeawayOrders.fold(0.0, (s, o) => s + o.totalAmount),
-                      deliveryCount: deliveryOrders.length,
-                      deliveryTotal: deliveryOrders.fold(0.0, (s, o) => s + o.totalAmount),
-                      topProducts: topProducts.take(5).toList(),
-                      recentOrders: todayAllOrders.take(3).toList(),
-                      totalTodayOrdersCount: todayAllOrders.length,
-                    )
-                  : _buildTodayHistoryBody(filteredTodayOrders),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
+              // Segmented Tab Switcher: Ringkasan Shift | Mutasi Stok
+              Container(
+                color: Colors.white,
+                padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+                child: Container(
+                  padding: const EdgeInsets.all(4),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFEDE4DA),
+                    borderRadius: BorderRadius.circular(22),
+                  ),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: _buildReportTabPill(
+                          label: 'Ringkasan Shift',
+                          index: 0,
+                        ),
+                      ),
+                      Expanded(
+                        child: _buildReportTabPill(
+                          label: 'Mutasi Stok',
+                          index: 1,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
 
-  Widget _buildTabPill({
-    required String label,
-    required _KasirReportTab tab,
-  }) {
-    final isSelected = _activeTab == tab;
-    return Expanded(
-      child: GestureDetector(
-        onTap: () => setState(() => _activeTab = tab),
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 180),
-          padding: const EdgeInsets.symmetric(vertical: 9, horizontal: 8),
-          decoration: BoxDecoration(
-            color: isSelected ? const Color(0xFF4A2E21) : Colors.transparent,
-            borderRadius: BorderRadius.circular(20),
+              // Body (Shift Report or Mutasi Stok)
+              Expanded(
+                child: _activeTabIndex == 0
+                    ? RefreshIndicator(
+                        color: const Color(0xFF4A2E21),
+                        onRefresh: () => orderProvider.refreshOrders(),
+                        child: _buildSummaryBody(
+                          totalSales: totalSales,
+                          totalSubtotal: totalSubtotal,
+                          totalTax: totalTax,
+                          totalItemsSold: totalItemsSold,
+                          avgOrderValue: avgOrderValue,
+                          validCount: todayValidOrders.length,
+                          completedCount: todayCompletedOrders.length,
+                          activeCount: todayActiveOrders.length,
+                          cancelledCount: todayCancelledOrders.length,
+                          cancelledTotal: cancelledTotal,
+                          cashTotal: cashTotal,
+                          cashCount: cashOrders.length,
+                          qrisTotal: qrisTotal,
+                          qrisCount: qrisOrders.length,
+                          transferTotal: transferTotal,
+                          transferCount: transferOrders.length,
+                          totalCashOut: totalCashOut,
+                          expectedCash: expectedCash,
+                          dineInCount: dineInOrders.length,
+                          dineInTotal: dineInOrders.fold(
+                            0.0,
+                            (s, o) => s + o.totalAmount,
+                          ),
+                          takeawayCount: takeawayOrders.length,
+                          takeawayTotal: takeawayOrders.fold(
+                            0.0,
+                            (s, o) => s + o.totalAmount,
+                          ),
+                          topProducts: topProducts.take(5).toList(),
+                        ),
+                      )
+                    : _buildKasirStockMutationTab(menuProvider),
+              ),
+            ],
           ),
-          child: Text(
-            label,
-            textAlign: TextAlign.center,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: GoogleFonts.plusJakartaSans(
-              fontSize: 12,
-              fontWeight: isSelected ? FontWeight.w700 : FontWeight.w600,
-              color: isSelected ? Colors.white : const Color(0xFF5D4638),
-            ),
-          ),
-        ),
-      ),
+        );
+      },
     );
   }
 
   // =========================================================================
-  // TAB 1: RINGKASAN SHIFT & PENJUALAN HARI INI
+  // RINGKASAN SHIFT & PENJUALAN HARI INI
   // =========================================================================
 
   Widget _buildSummaryBody({
@@ -1051,11 +822,7 @@ class _KasirReportScreenState extends State<KasirReportScreen> {
     required double dineInTotal,
     required int takeawayCount,
     required double takeawayTotal,
-    required int deliveryCount,
-    required double deliveryTotal,
     required List<MapEntry<String, ({int qty, double rev})>> topProducts,
-    required List<OrderModel> recentOrders,
-    required int totalTodayOrdersCount,
   }) {
     final denom = totalSales > 0 ? totalSales : 1.0;
 
@@ -1063,16 +830,159 @@ class _KasirReportScreenState extends State<KasirReportScreen> {
       physics: const AlwaysScrollableScrollPhysics(),
       padding: const EdgeInsets.fromLTRB(16, 16, 16, 30),
       children: [
+        // 0. ALERT SHIFT > 24 JAM ATAU SHIFT SUDAH DITUTUP
+        if (_shiftService.isOver24Hours) ...[
+          Container(
+            padding: const EdgeInsets.all(14),
+            decoration: BoxDecoration(
+              color: const Color(0xFFFFFBEB),
+              borderRadius: BorderRadius.circular(18),
+              border: Border.all(color: const Color(0xFFFCD34D)),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    const Icon(
+                      Icons.schedule_rounded,
+                      color: Color(0xFFD97706),
+                      size: 18,
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        'Shift Lewat 24 Jam — Wajib Lanjut Shift',
+                        style: GoogleFonts.plusJakartaSans(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w800,
+                          color: const Color(0xFF92400E),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  'Shift dibuka sejak ${DateFormat('dd MMM HH:mm').format(_shiftService.openedAt)} dan belum ditutup. Pilih Lanjut Shift atau tutup shift dulu untuk membuka modal shift baru.',
+                  style: GoogleFonts.plusJakartaSans(
+                    fontSize: 11.5,
+                    color: const Color(0xFF78350F),
+                  ),
+                ),
+                const SizedBox(height: 10),
+                Row(
+                  children: [
+                    Expanded(
+                      child: OutlinedButton(
+                        onPressed: () {
+                          _shiftService.continueShift();
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            const SnackBar(
+                              content: Text('Shift dilanjutkan.'),
+                              backgroundColor: Color(0xFF4A2E21),
+                            ),
+                          );
+                        },
+                        style: OutlinedButton.styleFrom(
+                          backgroundColor: Colors.white,
+                          foregroundColor: const Color(0xFF92400E),
+                          side: const BorderSide(color: Color(0xFFF59E0B)),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                        ),
+                        child: const Text(
+                          'Lanjut Shift',
+                          style: TextStyle(fontWeight: FontWeight.w800),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: ElevatedButton(
+                        onPressed: () => _showCloseShiftSheet(
+                          expectedCash,
+                          promptNewShiftAfterClose: true,
+                        ),
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: const Color(0xFF4A2E21),
+                          foregroundColor: Colors.white,
+                          elevation: 0,
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                        ),
+                        child: const Text(
+                          'Tutup & Buka Baru',
+                          style: TextStyle(fontWeight: FontWeight.w800),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 14),
+        ] else if (_shiftService.isClosed) ...[
+          Container(
+            padding: const EdgeInsets.all(14),
+            decoration: BoxDecoration(
+              color: const Color(0xFFECFDF5),
+              borderRadius: BorderRadius.circular(18),
+              border: Border.all(color: const Color(0xFFBBF7D0)),
+            ),
+            child: Row(
+              children: [
+                const Icon(
+                  Icons.check_circle_rounded,
+                  color: Color(0xFF16A34A),
+                  size: 20,
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Text(
+                    'Shift sudah ditutup. Buka shift baru dan isi modal kas untuk memulai sesi baru.',
+                    style: GoogleFonts.plusJakartaSans(
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w600,
+                      color: const Color(0xFF14532D),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                ElevatedButton(
+                  onPressed: _showOpenNewShiftSheet,
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: const Color(0xFF16A34A),
+                    foregroundColor: Colors.white,
+                    elevation: 0,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 8,
+                    ),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                  ),
+                  child: const Text(
+                    'Buka Shift',
+                    style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 14),
+        ],
+
         // 1. HERO TOTAL PENJUALAN HARI INI
         Container(
           padding: const EdgeInsets.all(20),
           decoration: BoxDecoration(
             gradient: const LinearGradient(
-              colors: [
-                Color(0xFF5A3726),
-                Color(0xFF42271B),
-                Color(0xFF2F1B12),
-              ],
+              colors: [Color(0xFF5A3726), Color(0xFF42271B), Color(0xFF2F1B12)],
               begin: Alignment.topLeft,
               end: Alignment.bottomRight,
             ),
@@ -1110,8 +1020,10 @@ class _KasirReportScreenState extends State<KasirReportScreen> {
                     ),
                   ),
                   Container(
-                    padding:
-                        const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 9,
+                      vertical: 4,
+                    ),
                     decoration: BoxDecoration(
                       color: Colors.white.withOpacity(0.14),
                       borderRadius: BorderRadius.circular(14),
@@ -1143,18 +1055,31 @@ class _KasirReportScreenState extends State<KasirReportScreen> {
               ),
               const SizedBox(height: 14),
               Container(
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 10,
+                ),
                 decoration: BoxDecoration(
                   color: Colors.white.withOpacity(0.1),
                   borderRadius: BorderRadius.circular(14),
                 ),
                 child: Row(
                   children: [
-                    _heroSubStat('Subtotal', CurrencyFormatter.formatCompact(totalSubtotal)),
-                    _heroSubStat('PB1 10%', CurrencyFormatter.formatCompact(totalTax)),
+                    _heroSubStat(
+                      'Subtotal',
+                      CurrencyFormatter.formatCompact(totalSubtotal),
+                    ),
+                    _heroSubStat(
+                      StoreSettingsService.instance.isTaxEnabled
+                          ? '${StoreSettingsService.instance.taxLabel} ${StoreSettingsService.instance.formattedRate}%'
+                          : 'Pajak Off',
+                      CurrencyFormatter.formatCompact(totalTax),
+                    ),
                     _heroSubStat('Item Terjual', '$totalItemsSold'),
-                    _heroSubStat('Rata-rata', CurrencyFormatter.formatCompact(avgOrderValue)),
+                    _heroSubStat(
+                      'Rata-rata',
+                      CurrencyFormatter.formatCompact(avgOrderValue),
+                    ),
                   ],
                 ),
               ),
@@ -1225,7 +1150,10 @@ class _KasirReportScreenState extends State<KasirReportScreen> {
           ),
           child: Column(
             children: [
-              _kvRow('Modal Awal Kasir', CurrencyFormatter.format(_openingCash)),
+              _kvRow(
+                'Modal Awal Kasir',
+                CurrencyFormatter.format(_shiftService.openingCash),
+              ),
               const SizedBox(height: 6),
               _kvRow(
                 'Penjualan Tunai Masuk',
@@ -1234,13 +1162,13 @@ class _KasirReportScreenState extends State<KasirReportScreen> {
               ),
               const SizedBox(height: 6),
               _kvRow(
-                'Kas Keluar / Petty Cash (${_cashOutEntries.length})',
+                'Kas Keluar / Petty Cash (${_shiftService.cashOutEntries.length})',
                 '- ${CurrencyFormatter.format(totalCashOut)}',
                 valueColor: totalCashOut > 0
                     ? const Color(0xFFDC2626)
                     : const Color(0xFF8C7262),
               ),
-              if (_cashOutEntries.isNotEmpty) ...[
+              if (_shiftService.cashOutEntries.isNotEmpty) ...[
                 const SizedBox(height: 8),
                 Container(
                   padding: const EdgeInsets.all(10),
@@ -1249,7 +1177,7 @@ class _KasirReportScreenState extends State<KasirReportScreen> {
                     borderRadius: BorderRadius.circular(12),
                   ),
                   child: Column(
-                    children: _cashOutEntries.map((entry) {
+                    children: _shiftService.cashOutEntries.map((entry) {
                       return Padding(
                         padding: const EdgeInsets.symmetric(vertical: 3),
                         child: Row(
@@ -1275,13 +1203,8 @@ class _KasirReportScreenState extends State<KasirReportScreen> {
                             ),
                             const SizedBox(width: 4),
                             GestureDetector(
-                              onTap: () {
-                                setState(() {
-                                  _cashOutEntries
-                                      .removeWhere((e) => e.id == entry.id);
-                                });
-                                _saveShiftState();
-                              },
+                              onTap: () =>
+                                  _shiftService.removeCashOut(entry.id),
                               child: const Icon(
                                 Icons.close_rounded,
                                 size: 15,
@@ -1304,17 +1227,18 @@ class _KasirReportScreenState extends State<KasirReportScreen> {
                 CurrencyFormatter.format(expectedCash),
                 isBold: true,
               ),
-              if (_countedPhysicalCash != null) ...[
+              if (_shiftService.countedPhysicalCash != null) ...[
                 const SizedBox(height: 6),
                 _kvRow(
                   'Uang Fisik Terhitung',
-                  CurrencyFormatter.format(_countedPhysicalCash!),
+                  CurrencyFormatter.format(_shiftService.countedPhysicalCash!),
                   isBold: true,
                 ),
                 const SizedBox(height: 6),
                 Builder(
                   builder: (_) {
-                    final diff = _countedPhysicalCash! - expectedCash;
+                    final diff =
+                        _shiftService.countedPhysicalCash! - expectedCash;
                     final bal = diff.abs() < 1;
                     return _kvRow(
                       'Status Rekonsiliasi',
@@ -1325,8 +1249,8 @@ class _KasirReportScreenState extends State<KasirReportScreen> {
                       valueColor: bal
                           ? const Color(0xFF16A34A)
                           : (diff < 0
-                              ? const Color(0xFFDC2626)
-                              : const Color(0xFF2563EB)),
+                                ? const Color(0xFFDC2626)
+                                : const Color(0xFF2563EB)),
                     );
                   },
                 ),
@@ -1358,11 +1282,26 @@ class _KasirReportScreenState extends State<KasirReportScreen> {
                   const SizedBox(width: 10),
                   Expanded(
                     child: ElevatedButton.icon(
-                      onPressed: () => _showCloseShiftSheet(expectedCash),
-                      icon: const Icon(Icons.fact_check_rounded, size: 16),
-                      label: const FittedBox(
+                      onPressed: _shiftService.isClosed
+                          ? _showOpenNewShiftSheet
+                          : () => _showCloseShiftSheet(
+                              expectedCash,
+                              promptNewShiftAfterClose:
+                                  _shiftService.isOver24Hours,
+                            ),
+                      icon: Icon(
+                        _shiftService.isClosed
+                            ? Icons.lock_open_rounded
+                            : Icons.fact_check_rounded,
+                        size: 16,
+                      ),
+                      label: FittedBox(
                         fit: BoxFit.scaleDown,
-                        child: Text('Hitung Shift'),
+                        child: Text(
+                          _shiftService.isClosed
+                              ? 'Buka Shift Baru'
+                              : 'Hitung Shift',
+                        ),
                       ),
                       style: ElevatedButton.styleFrom(
                         backgroundColor: const Color(0xFF4A2E21),
@@ -1386,32 +1325,50 @@ class _KasirReportScreenState extends State<KasirReportScreen> {
 
         const SizedBox(height: 14),
 
-        // 4. TIPE LAYANAN & STATUS PESANAN (VOID / BATAL)
+        // 4. TIPE LAYANAN & STATUS PESANAN (DINE-IN & TAKEAWAY SAJA)
         _sectionCard(
           title: 'Tipe Layanan & Audit Status',
           child: Column(
             children: [
               Row(
                 children: [
-                  _channelBox('Dine-In', dineInCount, dineInTotal, const Color(0xFFB45309)),
-                  const SizedBox(width: 8),
-                  _channelBox('Takeaway', takeawayCount, takeawayTotal, const Color(0xFF7C3AED)),
-                  const SizedBox(width: 8),
-                  _channelBox('Delivery', deliveryCount, deliveryTotal, const Color(0xFF0369A1)),
+                  _channelBox(
+                    'Dine-In',
+                    dineInCount,
+                    dineInTotal,
+                    const Color(0xFFB45309),
+                  ),
+                  const SizedBox(width: 10),
+                  _channelBox(
+                    'Takeaway',
+                    takeawayCount,
+                    takeawayTotal,
+                    const Color(0xFF7C3AED),
+                  ),
                 ],
               ),
               const Padding(
                 padding: EdgeInsets.symmetric(vertical: 12),
                 child: Divider(height: 1, color: Color(0xFFF3EBE3)),
               ),
-              _kvRow('Pesanan Selesai', '$completedCount transaksi', valueColor: const Color(0xFF16A34A)),
+              _kvRow(
+                'Pesanan Selesai',
+                '$completedCount transaksi',
+                valueColor: const Color(0xFF16A34A),
+              ),
               const SizedBox(height: 5),
-              _kvRow('Pesanan Masih Berjalan', '$activeCount transaksi', valueColor: const Color(0xFFD97706)),
+              _kvRow(
+                'Pesanan Masih Berjalan',
+                '$activeCount transaksi',
+                valueColor: const Color(0xFFD97706),
+              ),
               const SizedBox(height: 5),
               _kvRow(
                 'Void / Dibatalkan ($cancelledCount)',
                 CurrencyFormatter.format(cancelledTotal),
-                valueColor: cancelledCount > 0 ? const Color(0xFFDC2626) : const Color(0xFF8C7262),
+                valueColor: cancelledCount > 0
+                    ? const Color(0xFFDC2626)
+                    : const Color(0xFF8C7262),
               ),
             ],
           ),
@@ -1500,290 +1457,7 @@ class _KasirReportScreenState extends State<KasirReportScreen> {
                   }).toList(),
                 ),
         ),
-
-        const SizedBox(height: 14),
-
-        // 6. RINGKASAN RIWAYAT TRANSAKSI HARI INI + CTA KE TAB RIWAYAT
-        _sectionCard(
-          title: 'Riwayat Transaksi Hari Ini',
-          trailing: TextButton(
-            onPressed: () =>
-                setState(() => _activeTab = _KasirReportTab.riwayat),
-            style: TextButton.styleFrom(
-              padding: const EdgeInsets.symmetric(horizontal: 6),
-              minimumSize: Size.zero,
-              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-            ),
-            child: Text(
-              'Semua ($totalTodayOrdersCount) →',
-              style: GoogleFonts.plusJakartaSans(
-                fontSize: 12,
-                fontWeight: FontWeight.w800,
-                color: const Color(0xFF4A2E21),
-              ),
-            ),
-          ),
-          child: recentOrders.isEmpty
-              ? Text(
-                  'Belum ada riwayat transaksi hari ini.',
-                  style: GoogleFonts.plusJakartaSans(
-                    fontSize: 12.5,
-                    color: const Color(0xFF9C7F6C),
-                  ),
-                )
-              : Column(
-                  children: recentOrders
-                      .map((order) => _buildTransactionCard(order, compact: true))
-                      .toList(),
-                ),
-        ),
       ],
-    );
-  }
-
-  // =========================================================================
-  // TAB 2: RIWAYAT TRANSAKSI HARI INI (FULL SEARCHABLE LIST)
-  // =========================================================================
-
-  Widget _buildTodayHistoryBody(List<OrderModel> orders) {
-    return ListView(
-      physics: const AlwaysScrollableScrollPhysics(),
-      padding: const EdgeInsets.fromLTRB(16, 14, 16, 28),
-      children: [
-        // Search Input
-        Container(
-          decoration: BoxDecoration(
-            color: Colors.white,
-            borderRadius: BorderRadius.circular(16),
-            border: Border.all(color: const Color(0xFFEFE5DB)),
-          ),
-          child: TextField(
-            controller: _searchController,
-            onChanged: (_) => setState(() {}),
-            style: GoogleFonts.plusJakartaSans(
-              fontSize: 13.5,
-              color: const Color(0xFF4A2E21),
-            ),
-            decoration: InputDecoration(
-              prefixIcon: const Icon(
-                Icons.search_rounded,
-                size: 19,
-                color: Color(0xFFA88D7B),
-              ),
-              suffixIcon: _searchController.text.isNotEmpty
-                  ? IconButton(
-                      icon: const Icon(
-                        Icons.close_rounded,
-                        size: 18,
-                        color: Color(0xFFA88D7B),
-                      ),
-                      onPressed: () {
-                        _searchController.clear();
-                        setState(() {});
-                      },
-                    )
-                  : null,
-              hintText: 'Cari #invoice, pelanggan, atau menu...',
-              hintStyle: GoogleFonts.plusJakartaSans(
-                fontSize: 13,
-                color: const Color(0xFFBBA89A),
-              ),
-              border: InputBorder.none,
-              contentPadding: const EdgeInsets.symmetric(
-                horizontal: 12,
-                vertical: 12,
-              ),
-            ),
-          ),
-        ),
-
-        const SizedBox(height: 10),
-
-        // Filter Chips
-        SingleChildScrollView(
-          scrollDirection: Axis.horizontal,
-          child: Row(
-            children: [
-              _filterChip('Semua', null),
-              const SizedBox(width: 6),
-              _filterChip('Cash', 'cash'),
-              const SizedBox(width: 6),
-              _filterChip('QRIS', 'qris'),
-              const SizedBox(width: 6),
-              _filterChip('Transfer', 'transfer'),
-              const SizedBox(width: 6),
-              _filterChip('Selesai', 'selesai'),
-              const SizedBox(width: 6),
-              _filterChip('Batal', 'dibatalkan'),
-            ],
-          ),
-        ),
-
-        const SizedBox(height: 14),
-
-        if (orders.isEmpty)
-          Container(
-            padding: const EdgeInsets.symmetric(vertical: 42, horizontal: 20),
-            decoration: BoxDecoration(
-              color: Colors.white,
-              borderRadius: BorderRadius.circular(20),
-              border: Border.all(color: const Color(0xFFF1E8DF)),
-            ),
-            child: Column(
-              children: [
-                const Icon(
-                  Icons.receipt_long_outlined,
-                  size: 36,
-                  color: Color(0xFFB8A394),
-                ),
-                const SizedBox(height: 10),
-                Text(
-                  'Tidak ada transaksi hari ini yang cocok',
-                  style: GoogleFonts.plusJakartaSans(
-                    fontSize: 14,
-                    fontWeight: FontWeight.w800,
-                    color: const Color(0xFF4A2E21),
-                  ),
-                ),
-              ],
-            ),
-          )
-        else
-          ...orders.map((order) => _buildTransactionCard(order)),
-      ],
-    );
-  }
-
-  Widget _buildTransactionCard(OrderModel order, {bool compact = false}) {
-    final isCancelled = order.isCancelled;
-    final isQris = order.isQrisOrDigitalPayment;
-    final timeStr = DateFormat('HH:mm').format(order.createdAt);
-    final totalQty = order.items.fold(0, (s, i) => s + i.quantity);
-
-    final Color iconBg = isCancelled
-        ? const Color(0xFFFEF2F2)
-        : (isQris ? const Color(0xFFF5F3FF) : const Color(0xFFEFF6FF));
-    final Color iconColor = isCancelled
-        ? const Color(0xFFDC2626)
-        : (isQris ? const Color(0xFF7C3AED) : const Color(0xFF2563EB));
-
-    return Padding(
-      padding: EdgeInsets.only(bottom: compact ? 8 : 10),
-      child: Material(
-        color: compact ? const Color(0xFFFAF6F0) : Colors.white,
-        borderRadius: BorderRadius.circular(18),
-        child: InkWell(
-          borderRadius: BorderRadius.circular(18),
-          onTap: () => _showTransactionDetailSheet(order),
-          child: Container(
-            padding: const EdgeInsets.all(14),
-            decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(18),
-              border: Border.all(color: const Color(0xFFF1E8DF)),
-            ),
-            child: Column(
-              children: [
-                Row(
-                  children: [
-                    Container(
-                      width: 40,
-                      height: 40,
-                      decoration: BoxDecoration(
-                        color: iconBg,
-                        borderRadius: BorderRadius.circular(12),
-                      ),
-                      child: Icon(
-                        isQris ? Icons.qr_code_2_rounded : Icons.payments_rounded,
-                        color: iconColor,
-                        size: 20,
-                      ),
-                    ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            order.invoiceNumber.startsWith('#')
-                                ? order.invoiceNumber
-                                : '#${order.invoiceNumber}',
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: GoogleFonts.plusJakartaSans(
-                              fontSize: 14,
-                              fontWeight: FontWeight.w800,
-                              color: const Color(0xFF2B1B12),
-                            ),
-                          ),
-                          Text(
-                            '$timeStr • ${order.paymentMethodLabel} • ${order.customerName?.isNotEmpty == true ? order.customerName : "Pelanggan"}',
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: GoogleFonts.plusJakartaSans(
-                              fontSize: 11.5,
-                              color: const Color(0xFF9C7F6C),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    Column(
-                      crossAxisAlignment: CrossAxisAlignment.end,
-                      children: [
-                        Text(
-                          CurrencyFormatter.format(order.totalAmount),
-                          style: GoogleFonts.plusJakartaSans(
-                            fontSize: 14,
-                            fontWeight: FontWeight.w800,
-                            color: isCancelled
-                                ? const Color(0xFF8C7262)
-                                : const Color(0xFF2B1B12),
-                            decoration: isCancelled
-                                ? TextDecoration.lineThrough
-                                : TextDecoration.none,
-                          ),
-                        ),
-                        const SizedBox(height: 4),
-                        _statusBadge(order),
-                      ],
-                    ),
-                  ],
-                ),
-                if (!compact) ...[
-                  const Padding(
-                    padding: EdgeInsets.symmetric(vertical: 9),
-                    child: Divider(height: 1, color: Color(0xFFF3EBE3)),
-                  ),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: Text(
-                          '$totalQty Item • ${order.isDineIn ? "Dine-In" : (order.isDelivery ? "Delivery" : "Takeaway")}',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: GoogleFonts.plusJakartaSans(
-                            fontSize: 11.5,
-                            color: const Color(0xFF9C7F6C),
-                          ),
-                        ),
-                      ),
-                      Text(
-                        'Struk >',
-                        style: GoogleFonts.plusJakartaSans(
-                          fontSize: 12,
-                          fontWeight: FontWeight.w800,
-                          color: const Color(0xFF4A2E21),
-                        ),
-                      ),
-                    ],
-                  ),
-                ],
-              ],
-            ),
-          ),
-        ),
-      ),
     );
   }
 
@@ -1984,59 +1658,6 @@ class _KasirReportScreenState extends State<KasirReportScreen> {
     );
   }
 
-  Widget _statusBadge(OrderModel order) {
-    final bg = order.isCompleted
-        ? const Color(0xFFDCFCE7)
-        : (order.isCancelled ? const Color(0xFFFEE2E2) : const Color(0xFFFEF3C7));
-    final fg = order.isCompleted
-        ? const Color(0xFF16A34A)
-        : (order.isCancelled ? const Color(0xFFDC2626) : const Color(0xFFB45309));
-    final text = order.isCompleted
-        ? '✓ SELESAI'
-        : (order.isCancelled ? '✕ BATAL' : order.status.toUpperCase());
-
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2.5),
-      decoration: BoxDecoration(
-        color: bg,
-        borderRadius: BorderRadius.circular(14),
-      ),
-      child: Text(
-        text,
-        style: GoogleFonts.plusJakartaSans(
-          fontSize: 9,
-          fontWeight: FontWeight.w800,
-          color: fg,
-        ),
-      ),
-    );
-  }
-
-  Widget _filterChip(String label, String? key) {
-    final isSel = _filterKey == key;
-    return GestureDetector(
-      onTap: () => setState(() => _filterKey = key),
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
-        decoration: BoxDecoration(
-          color: isSel ? const Color(0xFF4A2E21) : Colors.white,
-          borderRadius: BorderRadius.circular(18),
-          border: Border.all(
-            color: isSel ? const Color(0xFF4A2E21) : const Color(0xFFEFE5DB),
-          ),
-        ),
-        child: Text(
-          label,
-          style: GoogleFonts.plusJakartaSans(
-            fontSize: 11.5,
-            fontWeight: FontWeight.w700,
-            color: isSel ? Colors.white : const Color(0xFF7D695E),
-          ),
-        ),
-      ),
-    );
-  }
-
   Widget _kvRow(
     String label,
     String value, {
@@ -2097,6 +1718,384 @@ class _KasirReportScreenState extends State<KasirReportScreen> {
       focusedBorder: OutlineInputBorder(
         borderRadius: BorderRadius.circular(14),
         borderSide: const BorderSide(color: Color(0xFF4A2E21), width: 1.4),
+      ),
+    );
+  }
+
+  Widget _buildReportTabPill({required String label, required int index}) {
+    final isSelected = _activeTabIndex == index;
+    return GestureDetector(
+      onTap: () {
+        if (_activeTabIndex == index) return;
+        setState(() => _activeTabIndex = index);
+      },
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 180),
+        padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 10),
+        decoration: BoxDecoration(
+          color: isSelected ? const Color(0xFF4A2E21) : Colors.transparent,
+          borderRadius: BorderRadius.circular(18),
+        ),
+        child: Text(
+          label,
+          textAlign: TextAlign.center,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: GoogleFonts.plusJakartaSans(
+            fontSize: 12.5,
+            fontWeight: isSelected ? FontWeight.w700 : FontWeight.w600,
+            color: isSelected ? Colors.white : const Color(0xFF5D4638),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildKasirStockMutationTab(MenuProvider menuProvider) {
+    final query = _mutationSearchController.text.trim().toLowerCase();
+    final productNameById = <String, String>{
+      for (final p in menuProvider.products) p.id: p.name.toLowerCase(),
+    };
+    final filtered = menuProvider.stockMovements.where((m) {
+      if (_mutationTypeFilter != null && m.type != _mutationTypeFilter) {
+        return false;
+      }
+      if (query.isNotEmpty) {
+        final mappedName = productNameById[m.productId] ?? '';
+        return m.productName.toLowerCase().contains(query) ||
+            mappedName.contains(query) ||
+            (m.actorName?.toLowerCase().contains(query) ?? false) ||
+            (m.notes?.toLowerCase().contains(query) ?? false);
+      }
+      return true;
+    }).toList()..sort((a, b) => b.createdAt.compareTo(a.createdAt));
+
+    return ValueListenableBuilder<SyncStatusSnapshot>(
+      valueListenable: menuProvider.syncStatusListenable,
+      builder: (context, syncSnap, _) => AdminStockMutationReportView(
+        movements: filtered,
+        products: menuProvider.products,
+        syncStatus: syncSnap,
+        onSyncNow: () async {
+          await menuProvider.syncPendingNow();
+        },
+        onRefresh: () => menuProvider.refreshProducts(),
+        topActionWidget: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              children: [
+                Expanded(
+                  child: Container(
+                    height: 44,
+                    decoration: BoxDecoration(
+                      color: Colors.white,
+                      borderRadius: BorderRadius.circular(14),
+                      border: Border.all(color: const Color(0xFFEFE5DB)),
+                    ),
+                    child: TextField(
+                      controller: _mutationSearchController,
+                      onChanged: (_) => setState(() {}),
+                      style: GoogleFonts.plusJakartaSans(
+                        fontSize: 13,
+                        color: const Color(0xFF4A2E21),
+                      ),
+                      decoration: InputDecoration(
+                        prefixIcon: const Icon(
+                          Icons.search_rounded,
+                          size: 18,
+                          color: Color(0xFFA88D7B),
+                        ),
+                        suffixIcon: _mutationSearchController.text.isNotEmpty
+                            ? IconButton(
+                                icon: const Icon(
+                                  Icons.close_rounded,
+                                  size: 17,
+                                  color: Color(0xFFA88D7B),
+                                ),
+                                onPressed: () {
+                                  _mutationSearchController.clear();
+                                  setState(() {});
+                                },
+                              )
+                            : null,
+                        hintText: 'Cari produk, catatan, atau staf...',
+                        hintStyle: GoogleFonts.plusJakartaSans(
+                          fontSize: 12.5,
+                          color: const Color(0xFFBBA89A),
+                        ),
+                        border: InputBorder.none,
+                        contentPadding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 11,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                ElevatedButton.icon(
+                  onPressed: menuProvider.products.isEmpty
+                      ? null
+                      : () => _showKasirStockAdjustSheet(menuProvider),
+                  icon: const Icon(Icons.tune_rounded, size: 16),
+                  label: Text(
+                    'Catat',
+                    style: GoogleFonts.plusJakartaSans(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: const Color(0xFF4A2E21),
+                    foregroundColor: Colors.white,
+                    elevation: 0,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 11,
+                    ),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(14),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: Row(
+                children: [
+                  _buildMutationFilterChip('Semua', null),
+                  const SizedBox(width: 6),
+                  _buildMutationFilterChip('Masuk (IN)', 'in'),
+                  const SizedBox(width: 6),
+                  _buildMutationFilterChip('Keluar (OUT)', 'out'),
+                  const SizedBox(width: 6),
+                  _buildMutationFilterChip('Opname (ADJ)', 'adjustment'),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildMutationFilterChip(String label, String? typeValue) {
+    final isSelected = _mutationTypeFilter == typeValue;
+    return GestureDetector(
+      onTap: () => setState(() => _mutationTypeFilter = typeValue),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+        decoration: BoxDecoration(
+          color: isSelected ? const Color(0xFF4A2E21) : Colors.white,
+          borderRadius: BorderRadius.circular(18),
+          border: Border.all(
+            color: isSelected
+                ? const Color(0xFF4A2E21)
+                : const Color(0xFFEFE5DB),
+          ),
+        ),
+        child: Text(
+          label,
+          style: GoogleFonts.plusJakartaSans(
+            fontSize: 11.5,
+            fontWeight: FontWeight.w700,
+            color: isSelected ? Colors.white : const Color(0xFF7D695E),
+          ),
+        ),
+      ),
+    );
+  }
+
+  void _showKasirStockAdjustSheet(MenuProvider menuProvider) {
+    if (menuProvider.products.isEmpty) return;
+    ProductModel selected = menuProvider.products.first;
+    bool isRestock = true;
+    final qtyCtrl = TextEditingController(text: '10');
+    final notesCtrl = TextEditingController(text: 'Restock counter kasir');
+
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setModalState) => Container(
+          decoration: const BoxDecoration(
+            color: Colors.white,
+            borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+          ),
+          padding: EdgeInsets.fromLTRB(
+            20,
+            12,
+            20,
+            MediaQuery.of(ctx).viewInsets.bottom + 24,
+          ),
+          child: SafeArea(
+            top: false,
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  _sheetHandle(),
+                  const SizedBox(height: 14),
+                  Text(
+                    'Catat Mutasi Stok (Kasir)',
+                    style: GoogleFonts.plusJakartaSans(
+                      fontSize: 16.5,
+                      fontWeight: FontWeight.w800,
+                      color: const Color(0xFF4A2E21),
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  DropdownButtonFormField<String>(
+                    value: selected.id,
+                    decoration: _inputDeco(hint: 'Pilih Produk'),
+                    items: menuProvider.products
+                        .map(
+                          (p) => DropdownMenuItem<String>(
+                            value: p.id,
+                            child: Text(
+                              '${p.name} (Stok: ${p.stock})',
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                        )
+                        .toList(),
+                    onChanged: (val) {
+                      if (val == null) return;
+                      final match = menuProvider.products.firstWhere(
+                        (p) => p.id == val,
+                      );
+                      setModalState(() {
+                        selected = match;
+                        if (!isRestock) {
+                          qtyCtrl.text = match.stock.toString();
+                        }
+                      });
+                    },
+                  ),
+                  const SizedBox(height: 12),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: ChoiceChip(
+                          label: const Center(child: Text('Restock (+IN)')),
+                          selected: isRestock,
+                          selectedColor: const Color(0xFFDCFCE7),
+                          onSelected: (_) {
+                            setModalState(() {
+                              isRestock = true;
+                              qtyCtrl.text = '10';
+                              notesCtrl.text = 'Restock counter kasir';
+                            });
+                          },
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: ChoiceChip(
+                          label: const Center(child: Text('Opname (ADJ)')),
+                          selected: !isRestock,
+                          selectedColor: const Color(0xFFFEF3C7),
+                          onSelected: (_) {
+                            setModalState(() {
+                              isRestock = false;
+                              qtyCtrl.text = selected.stock.toString();
+                              notesCtrl.text = 'Penyesuaian stok kasir';
+                            });
+                          },
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 12),
+                  Text(
+                    isRestock
+                        ? 'Jumlah Tambahan (${selected.displayUnit})'
+                        : 'Stok Fisik Aktual (${selected.displayUnit})',
+                    style: GoogleFonts.plusJakartaSans(
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w700,
+                      color: const Color(0xFF4A2E21),
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                  TextField(
+                    controller: qtyCtrl,
+                    keyboardType: TextInputType.number,
+                    decoration: _inputDeco(hint: '0'),
+                  ),
+                  const SizedBox(height: 10),
+                  TextField(
+                    controller: notesCtrl,
+                    decoration: _inputDeco(hint: 'Catatan alasan mutasi'),
+                  ),
+                  const SizedBox(height: 16),
+                  SizedBox(
+                    width: double.infinity,
+                    child: ElevatedButton(
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: const Color(0xFF4A2E21),
+                        foregroundColor: Colors.white,
+                        elevation: 0,
+                        padding: const EdgeInsets.symmetric(vertical: 14),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(14),
+                        ),
+                      ),
+                      onPressed: () async {
+                        final qty = int.tryParse(qtyCtrl.text.trim()) ?? 0;
+                        final reason = notesCtrl.text.trim();
+                        if (isRestock && qty <= 0) return;
+                        Navigator.pop(ctx);
+                        if (isRestock) {
+                          await menuProvider.restockProduct(
+                            productId: selected.id,
+                            quantity: qty,
+                            buyCost: selected.costPrice * qty,
+                            notes: reason.isEmpty
+                                ? 'Restock counter kasir'
+                                : reason,
+                          );
+                        } else {
+                          await menuProvider.stockOpname(
+                            productId: selected.id,
+                            actualPhysicalStock: qty.clamp(0, 999999),
+                            reason: reason.isEmpty
+                                ? 'Penyesuaian stok kasir'
+                                : reason,
+                          );
+                        }
+                        if (mounted) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(
+                              content: Text(
+                                isRestock
+                                    ? 'Restock ${selected.name} (+$qty) tercatat di mutasi stok.'
+                                    : 'Penyesuaian stok ${selected.name} menjadi $qty tercatat.',
+                              ),
+                              backgroundColor: const Color(0xFF16A34A),
+                            ),
+                          );
+                        }
+                      },
+                      child: Text(
+                        'Simpan Mutasi Stok',
+                        style: GoogleFonts.plusJakartaSans(
+                          fontSize: 13.5,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
       ),
     );
   }

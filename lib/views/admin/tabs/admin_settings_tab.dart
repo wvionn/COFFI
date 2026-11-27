@@ -6,6 +6,7 @@ import '../../../core/constants/supabase_config.dart';
 import '../../../providers/auth_provider.dart';
 import '../../auth/login_screen.dart';
 import '../../../models/profile_model.dart';
+import '../../../services/store_settings_service.dart';
 
 class AdminSettingsTab extends StatefulWidget {
   const AdminSettingsTab({super.key});
@@ -15,21 +16,49 @@ class AdminSettingsTab extends StatefulWidget {
 }
 
 class _AdminSettingsTabState extends State<AdminSettingsTab> {
-  final TextEditingController _urlController = TextEditingController(text: SupabaseConfig.supabaseUrl);
-  final TextEditingController _anonKeyController = TextEditingController(text: SupabaseConfig.supabaseAnonKey);
+  final TextEditingController _urlController = TextEditingController(
+    text: SupabaseConfig.supabaseUrl,
+  );
+  final TextEditingController _anonKeyController = TextEditingController(
+    text: SupabaseConfig.supabaseAnonKey,
+  );
+  late final TextEditingController _taxRateController;
+  late final TextEditingController _taxLabelController;
 
   // General cafe profile state
-  String _cafeName = 'COFFI Coffee & Resto';
-  String _cafeAddress = 'Jl. Kampus Merdeka No. 42';
+  String _cafeName = 'COFFI Bekasi';
+  String _cafeAddress = 'Jl. Ahmad Yani No. 42, Bekasi';
   String _cafePhone = '0812-3456-7890';
   String _receiptFooter = 'Terima kasih atas kunjungan Anda!';
-  // bool _pb1Enabled = true;
-  // String _printerSize = '58mm';
+  late bool _isTaxEnabled;
+  bool _isSavingTax = false;
+
+  @override
+  void initState() {
+    super.initState();
+    final settings = StoreSettingsService.instance;
+    _isTaxEnabled = settings.isTaxEnabled;
+    _taxRateController = TextEditingController(text: settings.formattedRate);
+    _taxLabelController = TextEditingController(text: settings.taxLabel);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      settings.load().then((_) {
+        if (!mounted) return;
+        setState(() {
+          _isTaxEnabled = settings.isTaxEnabled;
+          _taxRateController.text = settings.formattedRate;
+          _taxLabelController.text = settings.taxLabel;
+        });
+      });
+    });
+  }
 
   @override
   void dispose() {
     _urlController.dispose();
     _anonKeyController.dispose();
+    _taxRateController.dispose();
+    _taxLabelController.dispose();
     super.dispose();
   }
 
@@ -43,6 +72,7 @@ class _AdminSettingsTabState extends State<AdminSettingsTab> {
       backgroundColor: Colors.transparent,
       builder: (ctx) => Consumer<AuthProvider>(
         builder: (context, auth, _) {
+          final staffList = auth.internalStaff;
           return Container(
             height: MediaQuery.of(context).size.height * 0.82,
             decoration: const BoxDecoration(
@@ -53,7 +83,7 @@ class _AdminSettingsTabState extends State<AdminSettingsTab> {
               children: [
                 _buildModalHeader(
                   title: 'Manajemen Akun Staf',
-                  subtitle: '${auth.demoStaff.length} Staf Terdaftar',
+                  subtitle: '${staffList.length} Staf Terdaftar',
                   icon: Icons.badge_rounded,
                   iconColor: AppColors.warmCaramel,
                 ),
@@ -66,37 +96,59 @@ class _AdminSettingsTabState extends State<AdminSettingsTab> {
                         backgroundColor: AppColors.roastedCoffee,
                         foregroundColor: Colors.white,
                         padding: const EdgeInsets.symmetric(vertical: 12),
-                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(14),
+                        ),
                       ),
                       onPressed: () => _showAddStaffDialog(context, auth),
                       icon: const Icon(Icons.person_add_rounded, size: 18),
-                      label: const Text('Tambah Staf Baru', style: TextStyle(fontWeight: FontWeight.bold)),
+                      label: const Text(
+                        'Tambah Staf Baru',
+                        style: TextStyle(fontWeight: FontWeight.bold),
+                      ),
                     ),
                   ),
                 ),
                 Expanded(
                   child: ListView.separated(
-                    padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
-                    itemCount: auth.demoStaff.length,
+                    padding: const EdgeInsets.fromLTRB(16, 4, 16, 20),
+                    itemCount: staffList.length,
                     separatorBuilder: (_, __) => const SizedBox(height: 10),
                     itemBuilder: (context, index) {
-                      final staff = auth.demoStaff[index];
+                      final staff = staffList[index];
+                      final isSelf = auth.currentProfile?.id == staff.id;
+                      final isProtectedAdmin = isSelf || staff.isAdmin;
+                      final isActive = staff.isActive;
+
                       return Container(
                         padding: const EdgeInsets.all(14),
                         decoration: BoxDecoration(
-                          color: const Color(0xFFFAFAFA),
+                          color: isActive
+                              ? const Color(0xFFFAFAFA)
+                              : const Color(0xFFF3F4F6),
                           borderRadius: BorderRadius.circular(16),
-                          border: Border.all(color: const Color(0xFFE5E7EB)),
+                          border: Border.all(
+                            color: isProtectedAdmin
+                                ? AppColors.figmaCoffee.withOpacity(0.28)
+                                : const Color(0xFFE5E7EB),
+                          ),
                         ),
                         child: Row(
                           children: [
                             CircleAvatar(
-                              backgroundColor: AppColors.activePillCream,
+                              radius: 20,
+                              backgroundColor: isActive
+                                  ? AppColors.activePillCream
+                                  : const Color(0xFFE5E7EB),
                               child: Icon(
                                 staff.isAdmin
                                     ? Icons.admin_panel_settings
-                                    : (staff.isDapur ? Icons.soup_kitchen : Icons.point_of_sale),
-                                color: AppColors.espressoDark,
+                                    : (staff.isDapur
+                                          ? Icons.soup_kitchen
+                                          : Icons.point_of_sale),
+                                color: isActive
+                                    ? AppColors.espressoDark
+                                    : AppColors.textMuted,
                                 size: 20,
                               ),
                             ),
@@ -107,17 +159,23 @@ class _AdminSettingsTabState extends State<AdminSettingsTab> {
                                 children: [
                                   Text(
                                     staff.fullName,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
                                     style: GoogleFonts.plusJakartaSans(
                                       fontSize: 14,
                                       fontWeight: FontWeight.w800,
-                                      color: AppColors.textPrimary,
+                                      color: isActive
+                                          ? AppColors.textPrimary
+                                          : AppColors.textMuted,
                                     ),
                                   ),
                                   const SizedBox(height: 2),
                                   Text(
                                     '${staff.role.toUpperCase()} • ${staff.email ?? '-'}',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
                                     style: GoogleFonts.plusJakartaSans(
-                                      fontSize: 12,
+                                      fontSize: 11.5,
                                       color: AppColors.textSecondary,
                                       fontWeight: FontWeight.w600,
                                     ),
@@ -125,35 +183,68 @@ class _AdminSettingsTabState extends State<AdminSettingsTab> {
                                 ],
                               ),
                             ),
-                            Container(
-                              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                              decoration: BoxDecoration(
-                                color: AppColors.matchaGreen.withOpacity(0.12),
-                                borderRadius: BorderRadius.circular(8),
-                              ),
-                              child: Text(
-                                'Aktif',
-                                style: GoogleFonts.plusJakartaSans(
-                                  color: AppColors.matchaGreen,
-                                  fontSize: 11,
-                                  fontWeight: FontWeight.bold,
+                            const SizedBox(width: 8),
+                            if (isProtectedAdmin)
+                              Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 10,
+                                  vertical: 5,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: const Color(0xFFF5EBE0),
+                                  borderRadius: BorderRadius.circular(10),
+                                  border: Border.all(
+                                    color: AppColors.figmaCoffee.withOpacity(
+                                      0.35,
+                                    ),
+                                  ),
+                                ),
+                                child: Text(
+                                  isSelf ? 'Anda' : 'Owner',
+                                  style: GoogleFonts.plusJakartaSans(
+                                    color: AppColors.figmaCoffee,
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.w800,
+                                  ),
+                                ),
+                              )
+                            else ...[
+                              Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 8,
+                                  vertical: 4,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: isActive
+                                      ? AppColors.matchaGreen.withOpacity(0.12)
+                                      : const Color(0xFFE5E7EB),
+                                  borderRadius: BorderRadius.circular(8),
+                                ),
+                                child: Text(
+                                  isActive ? 'Aktif' : 'Nonaktif',
+                                  style: GoogleFonts.plusJakartaSans(
+                                    color: isActive
+                                        ? AppColors.matchaGreen
+                                        : AppColors.textMuted,
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.bold,
+                                  ),
                                 ),
                               ),
-                            ),
-                            // ===== TAMBAHKAN TOMBOL INI =====
-                            const SizedBox(width: 4),
-                            IconButton(
-                              icon: const Icon(
-                                Icons.delete_outline_rounded,
-                                color: AppColors.berryRed,
-                                size: 20,
+                              const SizedBox(width: 4),
+                              Switch.adaptive(
+                                value: isActive,
+                                activeColor: AppColors.matchaGreen,
+                                materialTapTargetSize:
+                                    MaterialTapTargetSize.shrinkWrap,
+                                onChanged: (val) => _handleToggleStaffActive(
+                                  context,
+                                  auth,
+                                  staff,
+                                  val,
+                                ),
                               ),
-                              tooltip: 'Hapus Staf',
-                              splashRadius: 20,
-                              constraints: const BoxConstraints(),
-                              padding: const EdgeInsets.all(6),
-                              onPressed: () => _confirmDeleteStaff(context, auth, staff),
-                            ),
+                            ],
                           ],
                         ),
                       );
@@ -177,53 +268,102 @@ class _AdminSettingsTabState extends State<AdminSettingsTab> {
       context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setState) => AlertDialog(
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(20),
+          ),
           title: Text(
             'Tambah Staf Baru',
-            style: GoogleFonts.plusJakartaSans(fontWeight: FontWeight.w800, fontSize: 16),
+            style: GoogleFonts.plusJakartaSans(
+              fontWeight: FontWeight.w800,
+              fontSize: 16,
+            ),
           ),
           content: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text('Nama Lengkap Staf:', style: GoogleFonts.plusJakartaSans(fontSize: 12, fontWeight: FontWeight.bold)),
+              Text(
+                'Nama Lengkap Staf:',
+                style: GoogleFonts.plusJakartaSans(
+                  fontSize: 12,
+                  fontWeight: FontWeight.bold,
+                ),
+              ),
               const SizedBox(height: 4),
-              TextField(controller: nameController, decoration: const InputDecoration(hintText: 'e.g. Maya Indah')),
+              TextField(
+                controller: nameController,
+                decoration: const InputDecoration(hintText: 'e.g. Maya Indah'),
+              ),
               const SizedBox(height: 12),
-              Text('Role / Posisi:', style: GoogleFonts.plusJakartaSans(fontSize: 12, fontWeight: FontWeight.bold)),
+              Text(
+                'Role / Posisi:',
+                style: GoogleFonts.plusJakartaSans(
+                  fontSize: 12,
+                  fontWeight: FontWeight.bold,
+                ),
+              ),
               const SizedBox(height: 4),
               DropdownButtonFormField<String>(
                 value: selectedRole,
                 items: const [
-                  DropdownMenuItem(value: 'kasir', child: Text('Kasir (Front Counter)')),
-                  DropdownMenuItem(value: 'dapur', child: Text('Barista / Dapur')),
-                  DropdownMenuItem(value: 'admin', child: Text('Admin / Owner')),
+                  DropdownMenuItem(
+                    value: 'kasir',
+                    child: Text('Kasir (Front Counter)'),
+                  ),
+                  DropdownMenuItem(
+                    value: 'dapur',
+                    child: Text('Barista / Dapur'),
+                  ),
+                  DropdownMenuItem(
+                    value: 'admin',
+                    child: Text('Admin / Owner'),
+                  ),
                 ],
-                onChanged: (val) => setState(() => selectedRole = val ?? 'kasir'),
+                onChanged: (val) =>
+                    setState(() => selectedRole = val ?? 'kasir'),
               ),
               const SizedBox(height: 12),
-              Text('Email Login:', style: GoogleFonts.plusJakartaSans(fontSize: 12, fontWeight: FontWeight.bold)),
+              Text(
+                'Email Login:',
+                style: GoogleFonts.plusJakartaSans(
+                  fontSize: 12,
+                  fontWeight: FontWeight.bold,
+                ),
+              ),
               const SizedBox(height: 4),
               TextField(
                 controller: emailController,
                 keyboardType: TextInputType.emailAddress,
-                decoration: const InputDecoration(hintText: 'e.g. maya@coffi.com'),
+                decoration: const InputDecoration(
+                  hintText: 'e.g. maya@coffi.com',
+                ),
               ),
             ],
           ),
           actions: [
-            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Batal')),
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('Batal'),
+            ),
             ElevatedButton(
               onPressed: () {
                 final name = nameController.text.trim();
                 final email = emailController.text.trim();
-                final validEmail = RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$').hasMatch(email);
+                final validEmail = RegExp(
+                  r'^[^@\s]+@[^@\s]+\.[^@\s]+$',
+                ).hasMatch(email);
                 if (name.isNotEmpty && validEmail) {
-                  auth.addStaff(fullName: name, role: selectedRole, email: email);
+                  auth.addStaff(
+                    fullName: name,
+                    role: selectedRole,
+                    email: email,
+                  );
                   Navigator.pop(ctx);
                   ScaffoldMessenger.of(context).showSnackBar(
                     SnackBar(
-                      content: Text('Staf $name ($email) berhasil ditambahkan!'),
+                      content: Text(
+                        'Staf $name ($email) berhasil ditambahkan!',
+                      ),
                       backgroundColor: AppColors.matchaGreen,
                     ),
                   );
@@ -244,14 +384,31 @@ class _AdminSettingsTabState extends State<AdminSettingsTab> {
     );
   }
 
-//DELETE STAF DI SINI
-  void _confirmDeleteStaff(BuildContext context, AuthProvider auth, ProfileModel staff) {
-    // Cegah admin menghapus akunnya sendiri yang sedang aktif digunakan
-    if (auth.currentProfile?.id == staff.id) {
+  void _handleToggleStaffActive(
+    BuildContext context,
+    AuthProvider auth,
+    ProfileModel staff,
+    bool nextActive,
+  ) {
+    // Proteksi ganda agar Admin / akun yang sedang login tidak bisa menonaktifkan dirinya sendiri
+    if (auth.currentProfile?.id == staff.id || staff.isAdmin) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
-          content: Text('Anda tidak dapat menghapus akun Anda sendiri yang sedang aktif!'),
+          content: Text(
+            'Akun Owner/Admin yang sedang aktif tidak dapat dinonaktifkan.',
+          ),
           backgroundColor: AppColors.amberOrange,
+        ),
+      );
+      return;
+    }
+
+    if (nextActive) {
+      auth.toggleStaffActive(staff.id, true);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Akun staf "${staff.fullName}" diaktifkan kembali.'),
+          backgroundColor: AppColors.matchaGreen,
         ),
       );
       return;
@@ -262,12 +419,18 @@ class _AdminSettingsTabState extends State<AdminSettingsTab> {
       builder: (ctx) => AlertDialog(
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
         title: Text(
-          'Hapus Akun Staf',
-          style: GoogleFonts.plusJakartaSans(fontWeight: FontWeight.w800, fontSize: 16),
+          'Nonaktifkan Akun Staf',
+          style: GoogleFonts.plusJakartaSans(
+            fontWeight: FontWeight.w800,
+            fontSize: 16,
+          ),
         ),
         content: Text(
-          'Apakah Anda yakin ingin menghapus "${staff.fullName}" (${staff.role.toUpperCase()})?',
-          style: GoogleFonts.plusJakartaSans(fontSize: 13, color: AppColors.textSecondary),
+          'Apakah Anda yakin ingin menonaktifkan akun "${staff.fullName}" (${staff.role.toUpperCase()})? Akun tidak akan bisa login, namun riwayat shift dan transaksinya tetap tersimpan aman.',
+          style: GoogleFonts.plusJakartaSans(
+            fontSize: 13,
+            color: AppColors.textSecondary,
+          ),
         ),
         actions: [
           TextButton(
@@ -283,21 +446,24 @@ class _AdminSettingsTabState extends State<AdminSettingsTab> {
           ElevatedButton(
             style: ElevatedButton.styleFrom(
               backgroundColor: AppColors.berryRed,
-              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(10),
+              ),
             ),
             onPressed: () {
               Navigator.pop(ctx);
-              // Langsung panggil tanpa await
-              auth.deleteStaff(staff.id);
+              auth.toggleStaffActive(staff.id, false);
               ScaffoldMessenger.of(context).showSnackBar(
                 SnackBar(
-                  content: Text('Staf "${staff.fullName}" berhasil dihapus.'),
+                  content: Text(
+                    'Akun "${staff.fullName}" telah dinonaktifkan.',
+                  ),
                   backgroundColor: AppColors.berryRed,
                 ),
               );
             },
             child: Text(
-              'Hapus',
+              'Nonaktifkan',
               style: GoogleFonts.plusJakartaSans(
                 fontWeight: FontWeight.bold,
                 color: Colors.white,
@@ -436,19 +602,43 @@ class _AdminSettingsTabState extends State<AdminSettingsTab> {
                 icon: Icons.storefront_rounded,
                 iconColor: AppColors.roastedCoffee,
               ),
-              Text('Nama Coffee Shop / Kafe:', style: GoogleFonts.plusJakartaSans(fontSize: 12, fontWeight: FontWeight.bold)),
+              Text(
+                'Nama Coffee Shop / Kafe:',
+                style: GoogleFonts.plusJakartaSans(
+                  fontSize: 12,
+                  fontWeight: FontWeight.bold,
+                ),
+              ),
               const SizedBox(height: 4),
               TextField(controller: nameCtrl),
               const SizedBox(height: 12),
-              Text('Alamat Kafe:', style: GoogleFonts.plusJakartaSans(fontSize: 12, fontWeight: FontWeight.bold)),
+              Text(
+                'Alamat Kafe:',
+                style: GoogleFonts.plusJakartaSans(
+                  fontSize: 12,
+                  fontWeight: FontWeight.bold,
+                ),
+              ),
               const SizedBox(height: 4),
               TextField(controller: addrCtrl),
               const SizedBox(height: 12),
-              Text('Nomor WhatsApp / Telepon:', style: GoogleFonts.plusJakartaSans(fontSize: 12, fontWeight: FontWeight.bold)),
+              Text(
+                'Nomor WhatsApp / Telepon:',
+                style: GoogleFonts.plusJakartaSans(
+                  fontSize: 12,
+                  fontWeight: FontWeight.bold,
+                ),
+              ),
               const SizedBox(height: 4),
               TextField(controller: phoneCtrl),
               const SizedBox(height: 12),
-              Text('Pesan Footer Struk:', style: GoogleFonts.plusJakartaSans(fontSize: 12, fontWeight: FontWeight.bold)),
+              Text(
+                'Pesan Footer Struk:',
+                style: GoogleFonts.plusJakartaSans(
+                  fontSize: 12,
+                  fontWeight: FontWeight.bold,
+                ),
+              ),
               const SizedBox(height: 4),
               TextField(controller: footerCtrl),
               const SizedBox(height: 20),
@@ -456,7 +646,9 @@ class _AdminSettingsTabState extends State<AdminSettingsTab> {
                 width: double.infinity,
                 height: 48,
                 child: ElevatedButton(
-                  style: ElevatedButton.styleFrom(backgroundColor: AppColors.roastedCoffee),
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: AppColors.roastedCoffee,
+                  ),
                   onPressed: () {
                     setState(() {
                       _cafeName = nameCtrl.text.trim();
@@ -466,7 +658,12 @@ class _AdminSettingsTabState extends State<AdminSettingsTab> {
                     });
                     Navigator.pop(ctx);
                     ScaffoldMessenger.of(context).showSnackBar(
-                      const SnackBar(content: Text('Profil kafe & struk berhasil diperbarui!'), backgroundColor: AppColors.matchaGreen),
+                      const SnackBar(
+                        content: Text(
+                          'Profil kafe & struk berhasil diperbarui!',
+                        ),
+                        backgroundColor: AppColors.matchaGreen,
+                      ),
                     );
                   },
                   child: const Text('Simpan Profil Kafe'),
@@ -615,8 +812,6 @@ class _AdminSettingsTabState extends State<AdminSettingsTab> {
   //   );
   // }
 
-
-
   // ==========================================
   // MODAL 7: INFO SISTEM & DIAGNOSTIK
   // ==========================================
@@ -716,7 +911,6 @@ class _AdminSettingsTabState extends State<AdminSettingsTab> {
   //   );
   // }
 
-
   // ==========================================
   // MODAL 8: KELUAR AKUN
   // ==========================================
@@ -725,12 +919,26 @@ class _AdminSettingsTabState extends State<AdminSettingsTab> {
       context: context,
       builder: (ctx) => AlertDialog(
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-        title: Text('Keluar dari Akun Admin?', style: GoogleFonts.plusJakartaSans(fontWeight: FontWeight.w800, fontSize: 16)),
-        content: const Text('Sesi admin saat ini akan ditutup dan kembali ke halaman Login.'),
+        title: Text(
+          'Keluar dari Akun Admin?',
+          style: GoogleFonts.plusJakartaSans(
+            fontWeight: FontWeight.w800,
+            fontSize: 16,
+          ),
+        ),
+        content: const Text(
+          'Sesi admin saat ini akan ditutup dan kembali ke halaman Login.',
+        ),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Batal')),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Batal'),
+          ),
           ElevatedButton(
-            style: ElevatedButton.styleFrom(backgroundColor: AppColors.berryRed, foregroundColor: Colors.white),
+            style: ElevatedButton.styleFrom(
+              backgroundColor: AppColors.berryRed,
+              foregroundColor: Colors.white,
+            ),
             onPressed: () {
               Navigator.pop(ctx);
               auth.logout();
@@ -816,7 +1024,10 @@ class _AdminSettingsTabState extends State<AdminSettingsTab> {
       appBar: AppBar(
         title: Text(
           'PENGATURAN & MODUL',
-          style: GoogleFonts.plusJakartaSans(fontWeight: FontWeight.w800, fontSize: 16),
+          style: GoogleFonts.plusJakartaSans(
+            fontWeight: FontWeight.w800,
+            fontSize: 16,
+          ),
         ),
       ),
       body: SingleChildScrollView(
@@ -914,7 +1125,7 @@ class _AdminSettingsTabState extends State<AdminSettingsTab> {
               children: [
                 _buildGridCard(
                   title: 'Akun Staf',
-                  subtitle: '${auth.demoStaff.length} Staf Terdaftar',
+                  subtitle: '${auth.internalStaff.length} Staf Terdaftar',
                   icon: Icons.badge_rounded,
                   iconColor: AppColors.warmCaramel,
                   bgColor: const Color(0xFFFFF7ED),
@@ -965,16 +1176,25 @@ class _AdminSettingsTabState extends State<AdminSettingsTab> {
 
             const SizedBox(height: 20),
 
+            _buildTaxSettingsSection(),
+
+            const SizedBox(height: 20),
+
             // Tombol Keluar dari Sesi Admin
             InkWell(
               borderRadius: BorderRadius.circular(18),
               onTap: () => _openLogoutDialog(context, auth),
               child: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 14),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 18,
+                  vertical: 14,
+                ),
                 decoration: BoxDecoration(
                   color: Colors.white,
                   borderRadius: BorderRadius.circular(18),
-                  border: Border.all(color: AppColors.berryRed.withOpacity(0.2)),
+                  border: Border.all(
+                    color: AppColors.berryRed.withOpacity(0.2),
+                  ),
                   boxShadow: [
                     BoxShadow(
                       color: AppColors.berryRed.withOpacity(0.04),
@@ -993,7 +1213,11 @@ class _AdminSettingsTabState extends State<AdminSettingsTab> {
                         borderRadius: BorderRadius.circular(12),
                       ),
                       child: const Center(
-                        child: Icon(Icons.logout_rounded, color: AppColors.berryRed, size: 22),
+                        child: Icon(
+                          Icons.logout_rounded,
+                          color: AppColors.berryRed,
+                          size: 22,
+                        ),
                       ),
                     ),
                     const SizedBox(width: 14),
@@ -1020,7 +1244,11 @@ class _AdminSettingsTabState extends State<AdminSettingsTab> {
                         ],
                       ),
                     ),
-                    const Icon(Icons.arrow_forward_ios_rounded, size: 14, color: AppColors.textMuted),
+                    const Icon(
+                      Icons.arrow_forward_ios_rounded,
+                      size: 14,
+                      color: AppColors.textMuted,
+                    ),
                   ],
                 ),
               ),
@@ -1070,11 +1298,13 @@ class _AdminSettingsTabState extends State<AdminSettingsTab> {
                     color: bgColor,
                     borderRadius: BorderRadius.circular(14),
                   ),
-                  child: Center(
-                    child: Icon(icon, color: iconColor, size: 24),
-                  ),
+                  child: Center(child: Icon(icon, color: iconColor, size: 24)),
                 ),
-                const Icon(Icons.arrow_forward_ios_rounded, size: 14, color: AppColors.textMuted),
+                const Icon(
+                  Icons.arrow_forward_ios_rounded,
+                  size: 14,
+                  color: AppColors.textMuted,
+                ),
               ],
             ),
             Column(
@@ -1105,6 +1335,317 @@ class _AdminSettingsTabState extends State<AdminSettingsTab> {
             ),
           ],
         ),
+      ),
+    );
+  }
+
+  Future<void> _saveTaxSettings() async {
+    final normalizedRateText = _taxRateController.text.trim().replaceAll(
+      ',',
+      '.',
+    );
+    final parsedRate = double.tryParse(normalizedRateText);
+    if (_isTaxEnabled &&
+        (parsedRate == null || parsedRate < 0 || parsedRate > 100)) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Masukkan persentase pajak antara 0 sampai 100.'),
+          backgroundColor: AppColors.berryRed,
+        ),
+      );
+      return;
+    }
+
+    setState(() => _isSavingTax = true);
+    final label = _taxLabelController.text.trim().isEmpty
+        ? 'PB1 Tax'
+        : _taxLabelController.text.trim();
+    final rate = parsedRate ?? StoreSettingsService.instance.taxRate;
+
+    await StoreSettingsService.instance.saveTaxSettings(
+      isTaxEnabled: _isTaxEnabled,
+      taxRate: rate,
+      taxLabel: label,
+    );
+
+    if (!mounted) return;
+    setState(() => _isSavingTax = false);
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          _isTaxEnabled
+              ? 'Pengaturan pajak disimpan: $label (${StoreSettingsService.instance.formattedRate}%).'
+              : 'Pengaturan pajak disimpan: Pajak dinonaktifkan.',
+        ),
+        backgroundColor: AppColors.matchaGreen,
+      ),
+    );
+  }
+
+  Widget _buildTaxSettingsSection() {
+    return Container(
+      padding: const EdgeInsets.all(18),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: const Color(0xFFEADBCE)),
+        boxShadow: [
+          BoxShadow(
+            color: AppColors.espressoDark.withOpacity(0.04),
+            blurRadius: 12,
+            offset: const Offset(0, 4),
+          ),
+        ],
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Container(
+                width: 40,
+                height: 40,
+                decoration: BoxDecoration(
+                  color: const Color(0xFFF5EBE0),
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: const Icon(
+                  Icons.receipt_long_rounded,
+                  color: Color(0xFF4A2C1D),
+                  size: 20,
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Pengaturan Pajak (PB1 / PPN)',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: GoogleFonts.plusJakartaSans(
+                        fontSize: 15,
+                        fontWeight: FontWeight.w800,
+                        color: const Color(0xFF4A2C1D),
+                      ),
+                    ),
+                    Text(
+                      'Berlaku otomatis untuk Keranjang User & Kasir',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: GoogleFonts.plusJakartaSans(
+                        fontSize: 11.5,
+                        color: AppColors.textSecondary,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          SwitchListTile.adaptive(
+            contentPadding: EdgeInsets.zero,
+            activeColor: const Color(0xFF4A2C1D),
+            title: Text(
+              'Aktifkan Pajak (PB1 / PPN)',
+              style: GoogleFonts.plusJakartaSans(
+                fontSize: 13.5,
+                fontWeight: FontWeight.w700,
+                color: AppColors.textPrimary,
+              ),
+            ),
+            subtitle: Text(
+              _isTaxEnabled
+                  ? 'Pajak dihitung otomatis di setiap transaksi'
+                  : 'Tanpa pajak (Total Bayar = Subtotal)',
+              style: GoogleFonts.plusJakartaSans(
+                fontSize: 11.5,
+                color: AppColors.textMuted,
+              ),
+            ),
+            value: _isTaxEnabled,
+            onChanged: (val) => setState(() => _isTaxEnabled = val),
+          ),
+          const SizedBox(height: 10),
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Expanded(
+                flex: 2,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Persentase (%)',
+                      style: GoogleFonts.plusJakartaSans(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w700,
+                        color: const Color(0xFF4A2C1D),
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    TextField(
+                      key: const ValueKey('admin_tax_rate_field'),
+                      controller: _taxRateController,
+                      enabled: _isTaxEnabled,
+                      keyboardType: const TextInputType.numberWithOptions(
+                        decimal: true,
+                      ),
+                      decoration: InputDecoration(
+                        hintText: '10',
+                        suffixText: '%',
+                        filled: true,
+                        fillColor: _isTaxEnabled
+                            ? const Color(0xFFFAF6F2)
+                            : const Color(0xFFF3F4F6),
+                        contentPadding: const EdgeInsets.symmetric(
+                          horizontal: 12,
+                          vertical: 12,
+                        ),
+                        border: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(14),
+                          borderSide: const BorderSide(
+                            color: Color(0xFFEADBCE),
+                          ),
+                        ),
+                        enabledBorder: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(14),
+                          borderSide: const BorderSide(
+                            color: Color(0xFFEADBCE),
+                          ),
+                        ),
+                        focusedBorder: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(14),
+                          borderSide: const BorderSide(
+                            color: Color(0xFF4A2C1D),
+                            width: 1.4,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                flex: 3,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Label Pajak',
+                      style: GoogleFonts.plusJakartaSans(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w700,
+                        color: const Color(0xFF4A2C1D),
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    TextField(
+                      key: const ValueKey('admin_tax_label_field'),
+                      controller: _taxLabelController,
+                      enabled: _isTaxEnabled,
+                      decoration: InputDecoration(
+                        hintText: 'PB1 Tax / PPN',
+                        filled: true,
+                        fillColor: _isTaxEnabled
+                            ? const Color(0xFFFAF6F2)
+                            : const Color(0xFFF3F4F6),
+                        contentPadding: const EdgeInsets.symmetric(
+                          horizontal: 12,
+                          vertical: 12,
+                        ),
+                        border: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(14),
+                          borderSide: const BorderSide(
+                            color: Color(0xFFEADBCE),
+                          ),
+                        ),
+                        enabledBorder: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(14),
+                          borderSide: const BorderSide(
+                            color: Color(0xFFEADBCE),
+                          ),
+                        ),
+                        focusedBorder: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(14),
+                          borderSide: const BorderSide(
+                            color: Color(0xFF4A2C1D),
+                            width: 1.4,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          Wrap(
+            spacing: 8,
+            runSpacing: 6,
+            children: [
+              ChoiceChip(
+                label: const Text('PB1 Tax'),
+                selected: _taxLabelController.text.trim() == 'PB1 Tax',
+                selectedColor: const Color(0xFFF5EBE0),
+                onSelected: _isTaxEnabled
+                    ? (_) =>
+                          setState(() => _taxLabelController.text = 'PB1 Tax')
+                    : null,
+              ),
+              ChoiceChip(
+                label: const Text('PPN'),
+                selected: _taxLabelController.text.trim() == 'PPN',
+                selectedColor: const Color(0xFFF5EBE0),
+                onSelected: _isTaxEnabled
+                    ? (_) => setState(() {
+                        _taxLabelController.text = 'PPN';
+                        if (_taxRateController.text.trim() == '10') {
+                          _taxRateController.text = '11';
+                        }
+                      })
+                    : null,
+              ),
+            ],
+          ),
+          const SizedBox(height: 14),
+          SizedBox(
+            width: double.infinity,
+            height: 46,
+            child: ElevatedButton.icon(
+              style: ElevatedButton.styleFrom(
+                backgroundColor: const Color(0xFF4A2C1D),
+                foregroundColor: Colors.white,
+                elevation: 0,
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(14),
+                ),
+              ),
+              onPressed: _isSavingTax ? null : _saveTaxSettings,
+              icon: _isSavingTax
+                  ? const SizedBox(
+                      width: 16,
+                      height: 16,
+                      child: CircularProgressIndicator(
+                        color: Colors.white,
+                        strokeWidth: 2,
+                      ),
+                    )
+                  : const Icon(Icons.save_rounded, size: 18),
+              label: Text(
+                'Simpan Pengaturan Pajak',
+                style: GoogleFonts.plusJakartaSans(
+                  fontSize: 13.5,
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
+            ),
+          ),
+        ],
       ),
     );
   }

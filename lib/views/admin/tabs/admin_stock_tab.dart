@@ -7,6 +7,7 @@ import '../../../core/utils/currency_formatter.dart';
 import '../../../models/product_model.dart';
 import '../../../models/stock_movement_model.dart';
 import '../../../providers/menu_provider.dart';
+import '../../../services/local_sync_store.dart';
 import '../widgets/admin_header.dart';
 
 enum _StockSection { inventaris, riwayat }
@@ -897,16 +898,24 @@ class _AdminStockTabState extends State<AdminStockTab> {
       return true;
     }).toList();
 
+    final productNameById = <String, String>{
+      for (final p in menu.products) p.id: p.name,
+    };
+
     final filteredMovements = menu.stockMovements.where((m) {
       if (_movementTypeFilter != null && m.type != _movementTypeFilter) {
         return false;
       }
       if (query.isNotEmpty) {
+        final mappedName = productNameById[m.productId]?.toLowerCase() ?? '';
         return m.productName.toLowerCase().contains(query) ||
+            mappedName.contains(query) ||
+            (m.actorName?.toLowerCase().contains(query) ?? false) ||
             (m.notes?.toLowerCase().contains(query) ?? false);
       }
       return true;
-    }).toList();
+    }).toList()
+      ..sort((a, b) => b.createdAt.compareTo(a.createdAt));
 
     return Scaffold(
       backgroundColor: const Color(0xFFFAF6F0),
@@ -1614,6 +1623,54 @@ class _AdminStockTabState extends State<AdminStockTab> {
       physics: const AlwaysScrollableScrollPhysics(),
       padding: const EdgeInsets.fromLTRB(16, 16, 16, 28),
       children: [
+        ValueListenableBuilder<SyncStatusSnapshot>(
+          valueListenable: context.read<MenuProvider>().syncStatusListenable,
+          builder: (context, syncSnap, _) {
+            if (!syncSnap.hasPending) return const SizedBox.shrink();
+            return Container(
+              margin: const EdgeInsets.only(bottom: 12),
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+              decoration: BoxDecoration(
+                color: const Color(0xFFFFFBEB),
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(color: const Color(0xFFFDE68A)),
+              ),
+              child: Row(
+                children: [
+                  const Icon(
+                    Icons.cloud_upload_outlined,
+                    size: 18,
+                    color: Color(0xFFD97706),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      '${syncSnap.totalPending} mutasi/stok menunggu sinkronisasi ke cloud',
+                      style: GoogleFonts.plusJakartaSans(
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w700,
+                        color: const Color(0xFF92400E),
+                      ),
+                    ),
+                  ),
+                  TextButton(
+                    onPressed: syncSnap.isSyncing
+                        ? null
+                        : () => context.read<MenuProvider>().syncPendingNow(),
+                    child: Text(
+                      syncSnap.isSyncing ? 'Sync...' : 'Sync',
+                      style: GoogleFonts.plusJakartaSans(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w800,
+                        color: const Color(0xFF4A2E21),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            );
+          },
+        ),
         // Filter Chips
         SingleChildScrollView(
           scrollDirection: Axis.horizontal,
@@ -1675,6 +1732,21 @@ class _AdminStockTabState extends State<AdminStockTab> {
           ...movements.map((mov) {
             final isIn = mov.isIn;
             final isOut = mov.isOut;
+            final resolvedProductName =
+                (mov.productName.trim().isNotEmpty &&
+                        mov.productName.trim().toLowerCase() != 'produk')
+                    ? mov.productName.trim()
+                    : (context
+                            .read<MenuProvider>()
+                            .products
+                            .where((p) => p.id == mov.productId)
+                            .map((p) => p.name)
+                            .firstOrNull ??
+                        'Produk');
+            final actorLabel =
+                (mov.actorName != null && mov.actorName!.trim().isNotEmpty)
+                    ? ' • ${mov.actorName!.trim()}'
+                    : '';
             final iconBg = isIn
                 ? const Color(0xFFECFDF5)
                 : (isOut
@@ -1729,19 +1801,33 @@ class _AdminStockTabState extends State<AdminStockTab> {
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Text(
-                            mov.productName,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: GoogleFonts.plusJakartaSans(
-                              fontSize: 14,
-                              fontWeight: FontWeight.w800,
-                              color: const Color(0xFF4A2E21),
-                            ),
+                          Row(
+                            children: [
+                              Expanded(
+                                child: Text(
+                                  resolvedProductName,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: GoogleFonts.plusJakartaSans(
+                                    fontSize: 14,
+                                    fontWeight: FontWeight.w800,
+                                    color: const Color(0xFF4A2E21),
+                                  ),
+                                ),
+                              ),
+                              if (mov.needsSync) ...[
+                                const SizedBox(width: 6),
+                                const Icon(
+                                  Icons.cloud_upload_outlined,
+                                  size: 14,
+                                  color: Color(0xFFD97706),
+                                ),
+                              ],
+                            ],
                           ),
                           const SizedBox(height: 2),
                           Text(
-                            '${mov.notes ?? "Mutasi stok"} • ${dateFormat.format(mov.createdAt)}',
+                            '${mov.notes ?? "Mutasi stok"} • ${dateFormat.format(mov.createdAt)}$actorLabel',
                             maxLines: 2,
                             overflow: TextOverflow.ellipsis,
                             style: GoogleFonts.plusJakartaSans(

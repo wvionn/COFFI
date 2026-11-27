@@ -3,8 +3,19 @@ import 'package:uuid/uuid.dart';
 import '../models/order_item_model.dart';
 import '../models/product_model.dart';
 import '../models/table_model.dart';
+import '../services/store_settings_service.dart';
 
 class CartProvider extends ChangeNotifier {
+  final StoreSettingsService _settings = StoreSettingsService.instance;
+
+  CartProvider() {
+    _settings.addListener(_onSettingsChanged);
+  }
+
+  void _onSettingsChanged() {
+    notifyListeners();
+  }
+
   String _orderType = 'dine_in'; // 'dine_in', 'takeaway', 'delivery'
   TableModel? _selectedTable;
   String _customerName = '';
@@ -29,11 +40,21 @@ class CartProvider extends ChangeNotifier {
 
   int get totalItemsCount => _items.fold(0, (sum, item) => sum + item.quantity);
 
-  double get subtotalAmount => _items.fold(0.0, (sum, item) => sum + item.subtotal);
+  double get subtotalAmount =>
+      _items.fold(0.0, (sum, item) => sum + item.subtotal);
 
-  double get taxAmount => subtotalAmount * 0.10; // PB1 Tax 10%
+  bool get isTaxEnabled => _settings.isTaxEnabled && _settings.taxRate > 0;
+  double get taxRate => _settings.taxRate;
+  String get taxLabel => _settings.taxDisplayLabel;
+  double get taxAmount => _settings.calculateTax(subtotalAmount);
 
   double get totalAmount => subtotalAmount + taxAmount;
+
+  @override
+  void dispose() {
+    _settings.removeListener(_onSettingsChanged);
+    super.dispose();
+  }
 
   void setOrderType(String type) {
     _orderType = type;
@@ -75,7 +96,8 @@ class CartProvider extends ChangeNotifier {
   }) {
     // Check if identical item with exact same notes already exists
     final existingIndex = _items.indexWhere(
-      (item) => item.productId == product.id && (item.notes ?? '') == (notes ?? ''),
+      (item) =>
+          item.productId == product.id && (item.notes ?? '') == (notes ?? ''),
     );
 
     if (existingIndex != -1) {
@@ -145,6 +167,18 @@ class CartProvider extends ChangeNotifier {
         quantity: newQuantity,
         subtotal: current.unitPrice * newQuantity,
       );
+      notifyListeners();
+    }
+  }
+
+  /// Updates or clears the per-item preparation note (e.g. "Less ice, tidak pedas").
+  void updateItemNotes(String itemId, String notes) {
+    final index = _items.indexWhere((i) => i.id == itemId);
+    if (index != -1) {
+      final trimmed = notes.trim();
+      _items[index] = trimmed.isEmpty
+          ? _items[index].copyWith(clearNotes: true)
+          : _items[index].copyWith(notes: trimmed);
       notifyListeners();
     }
   }

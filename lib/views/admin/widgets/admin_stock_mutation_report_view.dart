@@ -5,17 +5,24 @@ import '../../../core/constants/app_colors.dart';
 import '../../../core/utils/currency_formatter.dart';
 import '../../../models/product_model.dart';
 import '../../../models/stock_movement_model.dart';
+import '../../../services/local_sync_store.dart';
 
 class AdminStockMutationReportView extends StatelessWidget {
   final List<StockMovementModel> movements;
   final List<ProductModel> products;
   final Future<void> Function() onRefresh;
+  final SyncStatusSnapshot? syncStatus;
+  final Future<void> Function()? onSyncNow;
+  final Widget? topActionWidget;
 
   const AdminStockMutationReportView({
     super.key,
     required this.movements,
     required this.products,
     required this.onRefresh,
+    this.syncStatus,
+    this.onSyncNow,
+    this.topActionWidget,
   });
 
   static const _monthAbbr = [
@@ -197,6 +204,23 @@ class AdminStockMutationReportView extends StatelessWidget {
                     ),
                     const SizedBox(height: 8),
                     _detailRow(
+                      'Oleh Staf / Aktor',
+                      (m.actorName != null && m.actorName!.trim().isNotEmpty)
+                          ? m.actorName!.trim()
+                          : 'Sistem POS',
+                    ),
+                    const SizedBox(height: 8),
+                    _detailRow(
+                      'Status Sinkronisasi',
+                      m.needsSync
+                          ? 'Menunggu Sync (Offline)'
+                          : 'Tersinkron ke Cloud',
+                      valueColor: m.needsSync
+                          ? const Color(0xFFD97706)
+                          : const Color(0xFF16A34A),
+                    ),
+                    const SizedBox(height: 8),
+                    _detailRow(
                       'Keterangan',
                       (m.notes != null && m.notes!.trim().isNotEmpty)
                           ? m.notes!.trim()
@@ -317,6 +341,60 @@ class AdminStockMutationReportView extends StatelessWidget {
         physics: const AlwaysScrollableScrollPhysics(),
         padding: const EdgeInsets.fromLTRB(16, 16, 16, 30),
         children: [
+          if (topActionWidget != null) ...[
+            topActionWidget!,
+            const SizedBox(height: 12),
+          ],
+          if (syncStatus != null && syncStatus!.hasPending) ...[
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+              decoration: BoxDecoration(
+                color: const Color(0xFFFFFBEB),
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(color: const Color(0xFFFDE68A)),
+              ),
+              child: Row(
+                children: [
+                  const Icon(
+                    Icons.cloud_upload_outlined,
+                    size: 18,
+                    color: Color(0xFFD97706),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      '${syncStatus!.totalPending} data offline menunggu sync ke server',
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: GoogleFonts.plusJakartaSans(
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w700,
+                        color: const Color(0xFF92400E),
+                      ),
+                    ),
+                  ),
+                  if (onSyncNow != null)
+                    TextButton(
+                      onPressed: syncStatus!.isSyncing ? null : onSyncNow,
+                      style: TextButton.styleFrom(
+                        padding: const EdgeInsets.symmetric(horizontal: 8),
+                        minimumSize: Size.zero,
+                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      ),
+                      child: Text(
+                        syncStatus!.isSyncing ? 'Sync...' : 'Sync',
+                        style: GoogleFonts.plusJakartaSans(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w800,
+                          color: const Color(0xFF4A2E21),
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 12),
+          ],
           // HERO CARD: RINGKASAN MUTASI (Matching Reference Image)
           _buildSummaryHeroCard(
             totalMasuk: totalMasuk,
@@ -695,11 +773,11 @@ class AdminStockMutationReportView extends StatelessWidget {
                       ),
                       const SizedBox(height: 4),
                       Text(
-                        '$timeText • $reason',
-                        maxLines: 1,
+                        '$timeText • $reason${(movement.actorName != null && movement.actorName!.trim().isNotEmpty) ? ' • ${movement.actorName!.trim()}' : ''}',
+                        maxLines: 2,
                         overflow: TextOverflow.ellipsis,
                         style: GoogleFonts.plusJakartaSans(
-                          fontSize: 12,
+                          fontSize: 11.5,
                           fontWeight: FontWeight.w600,
                           color: const Color(0xFF9C7F6C),
                         ),
@@ -720,13 +798,26 @@ class AdminStockMutationReportView extends StatelessWidget {
                       ),
                     ),
                     const SizedBox(height: 3),
-                    Text(
-                      'Sisa: ${CurrencyFormatter.formatNumber(movement.stockAfter)}',
-                      style: GoogleFonts.plusJakartaSans(
-                        fontSize: 11.5,
-                        fontWeight: FontWeight.w600,
-                        color: const Color(0xFFA68B7B),
-                      ),
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        if (movement.needsSync) ...[
+                          const Icon(
+                            Icons.cloud_off_rounded,
+                            size: 11,
+                            color: Color(0xFFD97706),
+                          ),
+                          const SizedBox(width: 3),
+                        ],
+                        Text(
+                          'Sisa: ${CurrencyFormatter.formatNumber(movement.stockAfter)}',
+                          style: GoogleFonts.plusJakartaSans(
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w600,
+                            color: const Color(0xFFA68B7B),
+                          ),
+                        ),
+                      ],
                     ),
                   ],
                 ),

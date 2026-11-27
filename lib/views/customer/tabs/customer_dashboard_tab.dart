@@ -1,4 +1,4 @@
-﻿import 'package:flutter/material.dart';
+import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:provider/provider.dart';
 import '../../../core/constants/app_colors.dart';
@@ -6,7 +6,7 @@ import '../../../providers/auth_provider.dart';
 import '../../../providers/cart_provider.dart';
 import '../../../providers/menu_provider.dart';
 import '../widgets/customer_favorite_card.dart';
-import '../widgets/promo_carousel_banner.dart';
+import '../widgets/banner.dart';
 
 class CustomerDashboardTab extends StatefulWidget {
   final VoidCallback onNavigateToMenu;
@@ -23,91 +23,7 @@ class CustomerDashboardTab extends StatefulWidget {
 }
 
 class _CustomerDashboardTabState extends State<CustomerDashboardTab> {
-  String _selectedOutlet = 'COFFI (Senopati)';
-  final List<String> _outlets = [
-    'COFFI (Senopati)',
-    'COFFI (SCBD Park)',
-    'COFFI (Kemang Raya)',
-    'COFFI (Menteng Heritage)',
-  ];
-
-  void _showOutletDialog() {
-    showModalBottomSheet(
-      context: context,
-      backgroundColor: Colors.transparent,
-      builder: (ctx) {
-        return Container(
-          decoration: const BoxDecoration(
-            color: Colors.white,
-            borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
-          ),
-          padding: const EdgeInsets.fromLTRB(20, 20, 20, 28),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Center(
-                child: Container(
-                  width: 40,
-                  height: 4,
-                  decoration: BoxDecoration(
-                    color: const Color(0xFFE5E7EB),
-                    borderRadius: BorderRadius.circular(2),
-                  ),
-                ),
-              ),
-              const SizedBox(height: 18),
-              Text(
-                'Pilih Lokasi Outlet',
-                style: GoogleFonts.plusJakartaSans(
-                  fontSize: 18,
-                  fontWeight: FontWeight.w800,
-                  color: AppColors.textPrimary,
-                ),
-              ),
-              const SizedBox(height: 14),
-              ..._outlets.map((outlet) {
-                final isSelected = outlet == _selectedOutlet;
-                return ListTile(
-                  contentPadding: EdgeInsets.zero,
-                  leading: Container(
-                    width: 38,
-                    height: 38,
-                    decoration: BoxDecoration(
-                      color: isSelected
-                          ? AppColors.figmaSoftCream
-                          : const Color(0xFFF3F4F6),
-                      borderRadius: BorderRadius.circular(10),
-                    ),
-                    child: Icon(
-                      Icons.storefront_rounded,
-                      color: isSelected ? AppColors.figmaCoffee : AppColors.textMuted,
-                      size: 20,
-                    ),
-                  ),
-                  title: Text(
-                    outlet,
-                    style: GoogleFonts.plusJakartaSans(
-                      fontSize: 14,
-                      fontWeight: isSelected ? FontWeight.w800 : FontWeight.w600,
-                      color: isSelected ? AppColors.figmaCoffee : AppColors.textPrimary,
-                    ),
-                  ),
-                  trailing: isSelected
-                      ? const Icon(Icons.check_circle_rounded, color: AppColors.figmaCoffee)
-                      : null,
-                  onTap: () {
-                    setState(() => _selectedOutlet = outlet);
-                    Navigator.pop(ctx);
-                  },
-                );
-              }),
-            ],
-          ),
-        );
-      },
-    );
-  }
+  static const String _outletName = 'COFFI Bekasi';
 
   void _showNotificationSheet() {
     showModalBottomSheet(
@@ -136,7 +52,7 @@ class _CustomerDashboardTabState extends State<CustomerDashboardTab> {
               ),
               const SizedBox(height: 18),
               Text(
-                'Notifikasi Promo & Pesanan',
+                'Informasi & Pesanan',
                 style: GoogleFonts.plusJakartaSans(
                   fontSize: 18,
                   fontWeight: FontWeight.w800,
@@ -150,18 +66,27 @@ class _CustomerDashboardTabState extends State<CustomerDashboardTab> {
                   width: 40,
                   height: 40,
                   decoration: BoxDecoration(
-                    color: const Color(0xFFE8F5E9),
+                    color: const Color(0xFFF5EBE0),
                     borderRadius: BorderRadius.circular(12),
                   ),
-                  child: const Icon(Icons.local_offer_rounded, color: Color(0xFF00C853)),
+                  child: const Icon(
+                    Icons.local_cafe_rounded,
+                    color: AppColors.figmaCoffee,
+                  ),
                 ),
                 title: Text(
-                  'Promo Buy 1 Get 1 Free Aktif!',
-                  style: GoogleFonts.plusJakartaSans(fontSize: 13.5, fontWeight: FontWeight.w700),
+                  'Selamat Datang di COFFI Bekasi!',
+                  style: GoogleFonts.plusJakartaSans(
+                    fontSize: 13.5,
+                    fontWeight: FontWeight.w700,
+                  ),
                 ),
                 subtitle: Text(
-                  'Gunakan kode promo COFFIBOGO di pesanan Anda.',
-                  style: GoogleFonts.plusJakartaSans(fontSize: 12, color: AppColors.textMuted),
+                  'Pesan Signature Coffee & Pastry hangat langsung dari aplikasi tanpa antre.',
+                  style: GoogleFonts.plusJakartaSans(
+                    fontSize: 12,
+                    color: AppColors.textMuted,
+                  ),
                 ),
               ),
             ],
@@ -182,8 +107,15 @@ class _CustomerDashboardTabState extends State<CustomerDashboardTab> {
     final fullName = profile?.fullName ?? 'Budi';
     final firstName = fullName.split(' ').first;
 
-    // Favorites list (either flagged or top products)
-    final favorites = menu.products.where((p) => p.isActive).take(5).toList();
+    // Favorites list: user-hearted products first, then top active products
+    final heartedProducts = menu.favoriteProducts;
+    final remainingProducts = menu.products.where(
+      (p) => p.isActive && !menu.isFavorite(p.id),
+    );
+    final favorites = [
+      ...heartedProducts,
+      ...remainingProducts,
+    ].take(heartedProducts.length > 5 ? heartedProducts.length : 5).toList();
 
     return SingleChildScrollView(
       padding: const EdgeInsets.only(bottom: 110),
@@ -199,56 +131,46 @@ class _CustomerDashboardTabState extends State<CustomerDashboardTab> {
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               crossAxisAlignment: CrossAxisAlignment.center,
               children: [
-                // Lokasi Outlet Selector
+                // Lokasi Outlet Statis (Single Outlet Bekasi)
                 Expanded(
-                  child: GestureDetector(
-                    onTap: _showOutletDialog,
-                    behavior: HitTestBehavior.opaque,
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Text(
-                          'LOKASI OUTLET',
-                          style: GoogleFonts.plusJakartaSans(
-                            fontSize: 10,
-                            fontWeight: FontWeight.w700,
-                            letterSpacing: 0.8,
-                            color: AppColors.figmaHazelnut,
-                          ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        'LOKASI OUTLET',
+                        style: GoogleFonts.plusJakartaSans(
+                          fontSize: 10,
+                          fontWeight: FontWeight.w700,
+                          letterSpacing: 0.8,
+                          color: AppColors.figmaHazelnut,
                         ),
-                        const SizedBox(height: 3),
-                        Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            const Icon(
-                              Icons.location_on_rounded,
-                              color: AppColors.figmaRedPin,
-                              size: 15,
-                            ),
-                            const SizedBox(width: 4),
-                            Flexible(
-                              child: Text(
-                                _selectedOutlet,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: GoogleFonts.plusJakartaSans(
-                                  fontSize: 13.5,
-                                  fontWeight: FontWeight.w800,
-                                  color: AppColors.textPrimary,
-                                ),
+                      ),
+                      const SizedBox(height: 3),
+                      Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          const Icon(
+                            Icons.location_on_rounded,
+                            color: AppColors.figmaRedPin,
+                            size: 15,
+                          ),
+                          const SizedBox(width: 4),
+                          Flexible(
+                            child: Text(
+                              _outletName,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: GoogleFonts.plusJakartaSans(
+                                fontSize: 13.5,
+                                fontWeight: FontWeight.w800,
+                                color: AppColors.textPrimary,
                               ),
                             ),
-                            const SizedBox(width: 2),
-                            const Icon(
-                              Icons.keyboard_arrow_down_rounded,
-                              color: AppColors.textMuted,
-                              size: 18,
-                            ),
-                          ],
-                        ),
-                      ],
-                    ),
+                          ),
+                        ],
+                      ),
+                    ],
                   ),
                 ),
                 const SizedBox(width: 12),
@@ -262,7 +184,7 @@ class _CustomerDashboardTabState extends State<CustomerDashboardTab> {
                       color: AppColors.figmaSoftCream,
                       borderRadius: BorderRadius.circular(14),
                       child: InkWell(
-                      borderRadius: BorderRadius.circular(14),
+                        borderRadius: BorderRadius.circular(14),
                         onTap: _showNotificationSheet,
                         child: Container(
                           width: 44,
@@ -308,7 +230,9 @@ class _CustomerDashboardTabState extends State<CustomerDashboardTab> {
                               color: AppColors.figmaCoffee,
                               child: Center(
                                 child: Text(
-                                  firstName.isNotEmpty ? firstName[0].toUpperCase() : 'U',
+                                  firstName.isNotEmpty
+                                      ? firstName[0].toUpperCase()
+                                      : 'U',
                                   style: GoogleFonts.plusJakartaSans(
                                     color: Colors.white,
                                     fontWeight: FontWeight.w800,
@@ -370,9 +294,7 @@ class _CustomerDashboardTabState extends State<CustomerDashboardTab> {
           const SizedBox(height: 20),
 
           // 2. HERO PROMO BANNER CAROUSEL
-          PromoCarouselBanner(
-            onTap: widget.onNavigateToMenu,
-          ),
+          PromoCarouselBanner(onTap: widget.onNavigateToMenu),
 
           const SizedBox(height: 28),
 
@@ -419,7 +341,11 @@ class _CustomerDashboardTabState extends State<CustomerDashboardTab> {
           SizedBox(
             height: 272,
             child: favorites.isEmpty
-                ? const Center(child: CircularProgressIndicator(color: AppColors.figmaCoffee))
+                ? const Center(
+                    child: CircularProgressIndicator(
+                      color: AppColors.figmaCoffee,
+                    ),
+                  )
                 : ListView.builder(
                     scrollDirection: Axis.horizontal,
                     physics: const BouncingScrollPhysics(),
@@ -434,7 +360,9 @@ class _CustomerDashboardTabState extends State<CustomerDashboardTab> {
                           ScaffoldMessenger.of(context).hideCurrentSnackBar();
                           ScaffoldMessenger.of(context).showSnackBar(
                             SnackBar(
-                              content: Text('${product.name} ditambahkan ke keranjang.'),
+                              content: Text(
+                                '${product.name} ditambahkan ke keranjang.',
+                              ),
                               duration: const Duration(seconds: 1),
                               backgroundColor: AppColors.figmaCoffee,
                             ),

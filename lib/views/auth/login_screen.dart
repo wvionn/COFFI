@@ -5,6 +5,7 @@ import 'package:provider/provider.dart';
 import '../../core/constants/app_colors.dart';
 import '../../models/profile_model.dart';
 import '../../providers/auth_provider.dart';
+import '../../providers/order_provider.dart';
 import '../admin/admin_main_screen.dart';
 import '../customer/customer_main_screen.dart';
 import '../dapur/dapur_kds_screen.dart';
@@ -52,6 +53,12 @@ class _LoginScreenState extends State<LoginScreen> {
     if (!mounted) return;
 
     if (success) {
+      try {
+        await context.read<OrderProvider>().syncAfterLogin(
+          authProvider.currentProfile,
+        );
+      } catch (_) {}
+      if (!mounted) return;
       _navigateForRole(authProvider.currentProfile!);
     } else {
       ScaffoldMessenger.of(context).showSnackBar(

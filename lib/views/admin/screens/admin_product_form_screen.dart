@@ -38,8 +38,12 @@ class _AdminProductFormScreenState extends State<AdminProductFormScreen> {
       path: 'assets/images/products/coffi_aren.png',
     ),
     _PresetPhoto(
-      label: 'Croissant',
+      label: 'Butter Croissant',
       path: 'assets/images/products/butter_croissant.png',
+    ),
+    _PresetPhoto(
+      label: 'Almond Croissant',
+      path: 'assets/images/products/almond_croissant.png',
     ),
     _PresetPhoto(
       label: 'Americano',
@@ -60,6 +64,18 @@ class _AdminProductFormScreenState extends State<AdminProductFormScreen> {
     _PresetPhoto(
       label: 'Thai Tea',
       path: 'assets/images/products/royal_thai_tea.png',
+    ),
+    _PresetPhoto(
+      label: 'French Fries',
+      path: 'assets/images/products/french_fries.png',
+    ),
+    _PresetPhoto(
+      label: 'Nasi Goreng',
+      path: 'assets/images/products/nasi_goreng.png',
+    ),
+    _PresetPhoto(
+      label: 'Roti Bakar',
+      path: 'assets/images/products/roti_bakar.png',
     ),
   ];
 

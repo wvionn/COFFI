@@ -4,6 +4,7 @@ import '../../../core/constants/app_colors.dart';
 import '../../../core/utils/currency_formatter.dart';
 import '../../../models/product_model.dart';
 import 'customer_product_customization_sheet.dart';
+import 'favorite_heart_button.dart';
 
 class CustomerFavoriteCard extends StatelessWidget {
   final ProductModel product;
@@ -48,15 +49,29 @@ class CustomerFavoriteCard extends StatelessWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                // Product Image: fills whatever height is left, so the card
-                // can never overflow regardless of text metrics.
+                // Product Image + Love Favorite Toggle
                 Expanded(
-                  child: ClipRRect(
-                    borderRadius: BorderRadius.circular(16),
-                    child: SizedBox(
-                      width: double.infinity,
-                      child: _buildImage(product.imageUrl),
-                    ),
+                  child: Stack(
+                    children: [
+                      ClipRRect(
+                        borderRadius: BorderRadius.circular(16),
+                        child: SizedBox(
+                          width: double.infinity,
+                          height: double.infinity,
+                          child: _buildImage(product.imageUrl),
+                        ),
+                      ),
+                      Positioned(
+                        top: 6,
+                        right: 6,
+                        child: FavoriteHeartButton(
+                          productId: product.id,
+                          productName: product.name,
+                          size: 28,
+                          iconSize: 16,
+                        ),
+                      ),
+                    ],
                   ),
                 ),
 

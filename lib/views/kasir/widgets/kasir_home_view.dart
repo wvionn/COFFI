@@ -9,13 +9,17 @@ import '../../../models/product_model.dart';
 import '../../../providers/auth_provider.dart';
 import '../../../providers/menu_provider.dart';
 import '../../../providers/order_provider.dart';
+import '../../../services/kasir_shift_service.dart';
 import '../../admin/widgets/admin_header.dart';
+import '../kasir_report_screen.dart';
 
 class KasirHomeView extends StatelessWidget {
   final VoidCallback onOpenKasirPos;
   final VoidCallback onOpenBarcodeScanner;
   final VoidCallback onOpenAntrean;
   final VoidCallback onOpenLaporan;
+  final VoidCallback? onContinueShift;
+  final VoidCallback? onCloseShiftThenReopen;
 
   const KasirHomeView({
     super.key,
@@ -23,6 +27,8 @@ class KasirHomeView extends StatelessWidget {
     required this.onOpenBarcodeScanner,
     required this.onOpenAntrean,
     required this.onOpenLaporan,
+    this.onContinueShift,
+    this.onCloseShiftThenReopen,
   });
 
   String _greetingText() {
@@ -178,6 +184,39 @@ class KasirHomeView extends StatelessWidget {
                     },
                   ),
                 ),
+              const SizedBox(height: 14),
+              SizedBox(
+                width: double.infinity,
+                child: ElevatedButton.icon(
+                  onPressed: () {
+                    Navigator.pop(ctx);
+                    Navigator.push(
+                      context,
+                      MaterialPageRoute(
+                        builder: (_) =>
+                            const KasirReportScreen(initialTabIndex: 1),
+                      ),
+                    );
+                  },
+                  icon: const Icon(Icons.swap_vert_rounded, size: 18),
+                  label: Text(
+                    'Lihat Riwayat Mutasi & Penyesuaian Stok',
+                    style: GoogleFonts.plusJakartaSans(
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: const Color(0xFF4A2E21),
+                    foregroundColor: Colors.white,
+                    elevation: 0,
+                    padding: const EdgeInsets.symmetric(vertical: 13),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(14),
+                    ),
+                  ),
+                ),
+              ),
             ],
           ),
         ),
@@ -224,7 +263,31 @@ class KasirHomeView extends StatelessWidget {
     final dateStr = DateFormat('EEE, dd MMM yyyy').format(DateTime.now());
     final timeFmt = DateFormat('HH:mm');
 
-    return RefreshIndicator(
+    return ListenableBuilder(
+      listenable: KasirShiftService.instance,
+      builder: (context, _) {
+        final shift = KasirShiftService.instance;
+        final isOver24 = shift.isOver24Hours;
+        final isClosed = shift.isClosed;
+        final badgeBg = isOver24
+            ? const Color(0xFFFEF3C7)
+            : (isClosed ? const Color(0xFFF3F4F6) : const Color(0xFFDCFCE7));
+        final badgeBorder = isOver24
+            ? const Color(0xFFFDE68A)
+            : (isClosed ? const Color(0xFFE5E7EB) : const Color(0xFFBBF7D0));
+        final badgeDot = isOver24
+            ? const Color(0xFFD97706)
+            : (isClosed ? const Color(0xFF6B7280) : const Color(0xFF16A34A));
+        final badgeTextColor = isOver24
+            ? const Color(0xFFB45309)
+            : (isClosed ? const Color(0xFF4B5563) : const Color(0xFF15803D));
+        final badgeLabel = isOver24
+            ? 'LANJUT SHIFT'
+            : (isClosed
+                ? 'SHIFT DITUTUP'
+                : (shift.wasContinued ? 'LANJUT SHIFT' : 'SHIFT AKTIF'));
+
+        return RefreshIndicator(
       color: AppColors.roastedCoffee,
       onRefresh: () async {
         await Future.wait([
@@ -234,7 +297,7 @@ class KasirHomeView extends StatelessWidget {
       },
       child: ListView(
         physics: const AlwaysScrollableScrollPhysics(),
-        padding: const EdgeInsets.fromLTRB(18, 14, 18, 120),
+        padding: const EdgeInsets.fromLTRB(18, 14, 18, 160),
         children: [
           // Header Greeting & Active Shift Status
           Row(
@@ -286,9 +349,9 @@ class KasirHomeView extends StatelessWidget {
                 padding:
                     const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
                 decoration: BoxDecoration(
-                  color: const Color(0xFFDCFCE7),
+                  color: badgeBg,
                   borderRadius: BorderRadius.circular(18),
-                  border: Border.all(color: const Color(0xFFBBF7D0)),
+                  border: Border.all(color: badgeBorder),
                 ),
                 child: Row(
                   mainAxisSize: MainAxisSize.min,
@@ -296,18 +359,18 @@ class KasirHomeView extends StatelessWidget {
                     Container(
                       width: 6,
                       height: 6,
-                      decoration: const BoxDecoration(
-                        color: Color(0xFF16A34A),
+                      decoration: BoxDecoration(
+                        color: badgeDot,
                         shape: BoxShape.circle,
                       ),
                     ),
                     const SizedBox(width: 4),
                     Text(
-                      'SHIFT AKTIF',
+                      badgeLabel,
                       style: GoogleFonts.plusJakartaSans(
                         fontSize: 9,
                         fontWeight: FontWeight.w800,
-                        color: const Color(0xFF15803D),
+                        color: badgeTextColor,
                       ),
                     ),
                   ],
@@ -315,6 +378,110 @@ class KasirHomeView extends StatelessWidget {
               ),
             ],
           ),
+
+          // Over-24-Hour Shift Warning Banner (Wajib Lanjut Shift atau Tutup Shift & Buka Modal Kas Baru)
+          if (isOver24) ...[
+            const SizedBox(height: 12),
+            Container(
+              padding: const EdgeInsets.all(14),
+              decoration: BoxDecoration(
+                color: const Color(0xFFFFFBEB),
+                borderRadius: BorderRadius.circular(18),
+                border: Border.all(color: const Color(0xFFFCD34D)),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      const Icon(
+                        Icons.schedule_rounded,
+                        color: Color(0xFFD97706),
+                        size: 18,
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          'Shift Sudah Lewat 24 Jam — Wajib Lanjut Shift',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: GoogleFonts.plusJakartaSans(
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w800,
+                            color: const Color(0xFF92400E),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    'Shift belum ditutup sejak ${DateFormat('dd MMM HH:mm').format(shift.openedAt)}. Pilih Lanjut Shift atau tutup shift terlebih dahulu lalu isi modal kas baru.',
+                    style: GoogleFonts.plusJakartaSans(
+                      fontSize: 11.5,
+                      height: 1.35,
+                      color: const Color(0xFF78350F),
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: OutlinedButton(
+                          onPressed: onContinueShift ??
+                              () => KasirShiftService.instance.continueShift(),
+                          style: OutlinedButton.styleFrom(
+                            backgroundColor: Colors.white,
+                            foregroundColor: const Color(0xFF92400E),
+                            side: const BorderSide(color: Color(0xFFF59E0B)),
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 8,
+                              vertical: 9,
+                            ),
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(12),
+                            ),
+                          ),
+                          child: const FittedBox(
+                            fit: BoxFit.scaleDown,
+                            child: Text(
+                              'Lanjut Shift',
+                              style: TextStyle(fontWeight: FontWeight.w800),
+                            ),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: ElevatedButton(
+                          onPressed: onCloseShiftThenReopen ?? onOpenLaporan,
+                          style: ElevatedButton.styleFrom(
+                            backgroundColor: const Color(0xFF4A2E21),
+                            foregroundColor: Colors.white,
+                            elevation: 0,
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 8,
+                              vertical: 9,
+                            ),
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(12),
+                            ),
+                          ),
+                          child: const FittedBox(
+                            fit: BoxFit.scaleDown,
+                            child: Text(
+                              'Tutup & Buka Baru',
+                              style: TextStyle(fontWeight: FontWeight.w800),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ],
 
           const SizedBox(height: 16),
 
@@ -611,7 +778,7 @@ class KasirHomeView extends StatelessWidget {
                   ),
                   const SizedBox(height: 3),
                   Text(
-                    'Ketuk "Mulai Transaksi" atau "Scan Barcode" untuk pesanan baru.',
+                    'Ketuk "Transaksi" atau "Scan SKU" untuk pesanan baru.',
                     textAlign: TextAlign.center,
                     style: GoogleFonts.plusJakartaSans(
                       fontSize: 11.5,
@@ -631,6 +798,8 @@ class KasirHomeView extends StatelessWidget {
                 ),
         ],
       ),
+    );
+      },
     );
   }
 

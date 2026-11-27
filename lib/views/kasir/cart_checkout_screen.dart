@@ -41,7 +41,10 @@ class _CartCheckoutScreenState extends State<CartCheckoutScreen> {
       appBar: AppBar(
         title: Text(
           'KERANJANG PESANAN',
-          style: GoogleFonts.plusJakartaSans(fontWeight: FontWeight.w800, fontSize: 16),
+          style: GoogleFonts.plusJakartaSans(
+            fontWeight: FontWeight.w800,
+            fontSize: 16,
+          ),
         ),
         actions: [
           if (cart.items.isNotEmpty)
@@ -53,11 +56,18 @@ class _CartCheckoutScreenState extends State<CartCheckoutScreen> {
                   context: context,
                   builder: (ctx) => AlertDialog(
                     title: const Text('Kosongkan Keranjang?'),
-                    content: const Text('Seluruh item yang dipilih akan dihapus dari pesanan.'),
+                    content: const Text(
+                      'Seluruh item yang dipilih akan dihapus dari pesanan.',
+                    ),
                     actions: [
-                      TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Batal')),
+                      TextButton(
+                        onPressed: () => Navigator.pop(ctx),
+                        child: const Text('Batal'),
+                      ),
                       ElevatedButton(
-                        style: ElevatedButton.styleFrom(backgroundColor: AppColors.berryRed),
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: AppColors.berryRed,
+                        ),
                         onPressed: () {
                           cart.clearCart();
                           Navigator.pop(ctx);
@@ -77,7 +87,11 @@ class _CartCheckoutScreenState extends State<CartCheckoutScreen> {
               child: Column(
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
-                  Icon(Icons.remove_shopping_cart_outlined, size: 64, color: AppColors.textMuted.withOpacity(0.5)),
+                  Icon(
+                    Icons.remove_shopping_cart_outlined,
+                    size: 64,
+                    color: AppColors.textMuted.withOpacity(0.5),
+                  ),
                   const SizedBox(height: 16),
                   Text(
                     'Keranjang Masih Kosong',
@@ -90,7 +104,10 @@ class _CartCheckoutScreenState extends State<CartCheckoutScreen> {
                   const SizedBox(height: 8),
                   Text(
                     'Silakan pilih menu minuman atau makanan di katalog.',
-                    style: GoogleFonts.plusJakartaSans(fontSize: 13, color: AppColors.textMuted),
+                    style: GoogleFonts.plusJakartaSans(
+                      fontSize: 13,
+                      color: AppColors.textMuted,
+                    ),
                   ),
                   const SizedBox(height: 20),
                   ElevatedButton(
@@ -142,7 +159,8 @@ class _CartCheckoutScreenState extends State<CartCheckoutScreen> {
                                   const SizedBox(width: 12),
                                   Expanded(
                                     child: Column(
-                                      crossAxisAlignment: CrossAxisAlignment.start,
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
                                       children: [
                                         Text(
                                           'SISTEM PANGGILAN ANTREAN',
@@ -177,21 +195,36 @@ class _CartCheckoutScreenState extends State<CartCheckoutScreen> {
                               const SizedBox(height: 8),
                               TextField(
                                 controller: _nameController,
-                                onChanged: (val) => cart.setCustomerName(val.trim()),
-                                style: GoogleFonts.plusJakartaSans(fontSize: 14, fontWeight: FontWeight.w600),
+                                onChanged: (val) =>
+                                    cart.setCustomerName(val.trim()),
+                                style: GoogleFonts.plusJakartaSans(
+                                  fontSize: 14,
+                                  fontWeight: FontWeight.w600,
+                                ),
                                 decoration: InputDecoration(
-                                  prefixIcon: const Icon(Icons.person_outline_rounded, color: AppColors.roastedCoffee),
+                                  prefixIcon: const Icon(
+                                    Icons.person_outline_rounded,
+                                    color: AppColors.roastedCoffee,
+                                  ),
                                   hintText: 'Contoh: Kak Sarah, Dimas, Budi',
                                   filled: true,
                                   fillColor: const Color(0xFFFAFAFA),
-                                  contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+                                  contentPadding: const EdgeInsets.symmetric(
+                                    horizontal: 16,
+                                    vertical: 14,
+                                  ),
                                   enabledBorder: OutlineInputBorder(
                                     borderRadius: BorderRadius.circular(14),
-                                    borderSide: const BorderSide(color: Color(0xFFE5E7EB)),
+                                    borderSide: const BorderSide(
+                                      color: Color(0xFFE5E7EB),
+                                    ),
                                   ),
                                   focusedBorder: OutlineInputBorder(
                                     borderRadius: BorderRadius.circular(14),
-                                    borderSide: const BorderSide(color: AppColors.roastedCoffee, width: 1.5),
+                                    borderSide: const BorderSide(
+                                      color: AppColors.roastedCoffee,
+                                      width: 1.5,
+                                    ),
                                   ),
                                 ),
                               ),
@@ -233,7 +266,8 @@ class _CartCheckoutScreenState extends State<CartCheckoutScreen> {
                               children: [
                                 Expanded(
                                   child: Column(
-                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
                                     children: [
                                       Text(
                                         item.productName,
@@ -245,19 +279,28 @@ class _CartCheckoutScreenState extends State<CartCheckoutScreen> {
                                       ),
                                       const SizedBox(height: 3),
                                       Text(
-                                        CurrencyFormatter.format(item.unitPrice),
+                                        CurrencyFormatter.format(
+                                          item.unitPrice,
+                                        ),
                                         style: GoogleFonts.plusJakartaSans(
                                           fontSize: 12,
                                           color: AppColors.textSecondary,
                                         ),
                                       ),
-                                      if (item.notes != null && item.notes!.isNotEmpty) ...[
+                                      if (item.notes != null &&
+                                          item.notes!.isNotEmpty) ...[
                                         const SizedBox(height: 4),
                                         Container(
-                                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                                          padding: const EdgeInsets.symmetric(
+                                            horizontal: 8,
+                                            vertical: 2,
+                                          ),
                                           decoration: BoxDecoration(
-                                            color: AppColors.activePillCream.withOpacity(0.6),
-                                            borderRadius: BorderRadius.circular(6),
+                                            color: AppColors.activePillCream
+                                                .withOpacity(0.6),
+                                            borderRadius: BorderRadius.circular(
+                                              6,
+                                            ),
                                           ),
                                           child: Text(
                                             '📝 ${item.notes}',
@@ -277,8 +320,15 @@ class _CartCheckoutScreenState extends State<CartCheckoutScreen> {
                                 Row(
                                   children: [
                                     IconButton(
-                                      icon: const Icon(Icons.remove_circle_outline, size: 22, color: AppColors.textMuted),
-                                      onPressed: () => cart.updateQuantity(item.id, item.quantity - 1),
+                                      icon: const Icon(
+                                        Icons.remove_circle_outline,
+                                        size: 22,
+                                        color: AppColors.textMuted,
+                                      ),
+                                      onPressed: () => cart.updateQuantity(
+                                        item.id,
+                                        item.quantity - 1,
+                                      ),
                                     ),
                                     Text(
                                       '${item.quantity}',
@@ -289,8 +339,15 @@ class _CartCheckoutScreenState extends State<CartCheckoutScreen> {
                                       ),
                                     ),
                                     IconButton(
-                                      icon: const Icon(Icons.add_circle, size: 22, color: AppColors.roastedCoffee),
-                                      onPressed: () => cart.updateQuantity(item.id, item.quantity + 1),
+                                      icon: const Icon(
+                                        Icons.add_circle,
+                                        size: 22,
+                                        color: AppColors.roastedCoffee,
+                                      ),
+                                      onPressed: () => cart.updateQuantity(
+                                        item.id,
+                                        item.quantity + 1,
+                                      ),
                                     ),
                                   ],
                                 ),
@@ -331,7 +388,8 @@ class _CartCheckoutScreenState extends State<CartCheckoutScreen> {
                                 controller: _notesController,
                                 onChanged: (val) => cart.setGeneralNotes(val),
                                 decoration: const InputDecoration(
-                                  hintText: 'e.g. Tolong makanan & minuman dikeluarkan bersamaan',
+                                  hintText:
+                                      'e.g. Tolong makanan & minuman dikeluarkan bersamaan',
                                 ),
                               ),
                             ],
@@ -347,7 +405,9 @@ class _CartCheckoutScreenState extends State<CartCheckoutScreen> {
                   padding: const EdgeInsets.all(20),
                   decoration: BoxDecoration(
                     color: Colors.white,
-                    borderRadius: const BorderRadius.vertical(top: Radius.circular(20)),
+                    borderRadius: const BorderRadius.vertical(
+                      top: Radius.circular(20),
+                    ),
                     boxShadow: [
                       BoxShadow(
                         color: Colors.black.withOpacity(0.06),
@@ -362,18 +422,44 @@ class _CartCheckoutScreenState extends State<CartCheckoutScreen> {
                       Row(
                         mainAxisAlignment: MainAxisAlignment.spaceBetween,
                         children: [
-                          Text('Subtotal:', style: GoogleFonts.plusJakartaSans(fontSize: 13, color: AppColors.textSecondary)),
-                          Text(CurrencyFormatter.format(cart.subtotalAmount), style: GoogleFonts.plusJakartaSans(fontSize: 13, fontWeight: FontWeight.w600)),
+                          Text(
+                            'Subtotal:',
+                            style: GoogleFonts.plusJakartaSans(
+                              fontSize: 13,
+                              color: AppColors.textSecondary,
+                            ),
+                          ),
+                          Text(
+                            CurrencyFormatter.format(cart.subtotalAmount),
+                            style: GoogleFonts.plusJakartaSans(
+                              fontSize: 13,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
                         ],
                       ),
-                      const SizedBox(height: 4),
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                        children: [
-                          Text('PB1 / Pajak Resto (10%):', style: GoogleFonts.plusJakartaSans(fontSize: 13, color: AppColors.textSecondary)),
-                          Text(CurrencyFormatter.format(cart.taxAmount), style: GoogleFonts.plusJakartaSans(fontSize: 13, fontWeight: FontWeight.w600)),
-                        ],
-                      ),
+                      if (cart.isTaxEnabled) ...[
+                        const SizedBox(height: 4),
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            Text(
+                              '${cart.taxLabel}:',
+                              style: GoogleFonts.plusJakartaSans(
+                                fontSize: 13,
+                                color: AppColors.textSecondary,
+                              ),
+                            ),
+                            Text(
+                              CurrencyFormatter.format(cart.taxAmount),
+                              style: GoogleFonts.plusJakartaSans(
+                                fontSize: 13,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ],
                       const Divider(height: 16),
                       Row(
                         mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -413,7 +499,9 @@ class _CartCheckoutScreenState extends State<CartCheckoutScreen> {
                             if (cart.customerName.trim().isEmpty) {
                               ScaffoldMessenger.of(context).showSnackBar(
                                 const SnackBar(
-                                  content: Text('Silakan masukkan Nama Pelanggan untuk panggilan antrean!'),
+                                  content: Text(
+                                    'Silakan masukkan Nama Pelanggan untuk panggilan antrean!',
+                                  ),
                                   backgroundColor: AppColors.amberOrange,
                                 ),
                               );
@@ -422,7 +510,9 @@ class _CartCheckoutScreenState extends State<CartCheckoutScreen> {
 
                             Navigator.push(
                               context,
-                              MaterialPageRoute(builder: (_) => const PaymentScreen()),
+                              MaterialPageRoute(
+                                builder: (_) => const PaymentScreen(),
+                              ),
                             );
                           },
                           child: Text(

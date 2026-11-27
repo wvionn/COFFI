@@ -1,9 +1,9 @@
-import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../../../core/constants/app_colors.dart';
 import '../../../providers/auth_provider.dart';
+import '../../../services/kasir_shift_service.dart';
 import '../../admin/admin_main_screen.dart';
 import '../../auth/login_screen.dart';
 import '../kasir_report_screen.dart';
@@ -16,21 +16,9 @@ class KasirDevicePrefs {
   static const String paperWidthKey = 'kasir_printer_paper_mm';
   static const String scanSoundKey = 'kasir_scan_sound_enabled';
 
-  static String todayShiftPrefsKey() {
-    final now = DateTime.now();
-    return 'kasir_shift_${now.year}_${now.month}_${now.day}';
-  }
-
   static Future<bool> isShiftActiveToday() async {
-    try {
-      final prefs = await SharedPreferences.getInstance();
-      final raw = prefs.getString(todayShiftPrefsKey());
-      if (raw == null || raw.isEmpty) return true;
-      final decoded = jsonDecode(raw) as Map<String, dynamic>;
-      return decoded['counted_physical_cash'] == null;
-    } catch (_) {
-      return true;
-    }
+    await KasirShiftService.instance.load();
+    return KasirShiftService.instance.isActive;
   }
 }
 
@@ -66,32 +54,47 @@ class _KasirProfileMenuSheet extends StatefulWidget {
 }
 
 class _KasirProfileMenuSheetState extends State<_KasirProfileMenuSheet> {
-  bool _isShiftActive = true;
-
   @override
   void initState() {
     super.initState();
-    _loadShiftStatus();
-  }
-
-  Future<void> _loadShiftStatus() async {
-    final active = await KasirDevicePrefs.isShiftActiveToday();
-    if (mounted && active != _isShiftActive) {
-      setState(() => _isShiftActive = active);
-    }
+    KasirShiftService.instance.load();
   }
 
   @override
   Widget build(BuildContext context) {
     final auth = widget.auth;
     final parentContext = widget.parentContext;
-    final isShiftActive = _isShiftActive;
     final profile = auth.currentProfile;
     final fullName = (profile?.fullName ?? 'Kasir COFFI').trim();
     final initial = fullName.isNotEmpty ? fullName[0].toUpperCase() : 'K';
     final roleLabel = (profile?.role ?? 'kasir').toUpperCase();
 
-    return SafeArea(
+    return ListenableBuilder(
+      listenable: KasirShiftService.instance,
+      builder: (context, _) {
+        final shift = KasirShiftService.instance;
+        final isShiftActive = shift.isActive;
+        final isOver24 = shift.isOver24Hours;
+        final badgeBg = isOver24
+            ? const Color(0xFFFEF3C7)
+            : (isShiftActive
+                ? const Color(0xFFDCFCE7)
+                : const Color(0xFFF3F4F6));
+        final dotColor = isOver24
+            ? const Color(0xFFD97706)
+            : (isShiftActive
+                ? const Color(0xFF16A34A)
+                : const Color(0xFF6B7280));
+        final textColor = isOver24
+            ? const Color(0xFFB45309)
+            : (isShiftActive
+                ? const Color(0xFF15803D)
+                : const Color(0xFF4B5563));
+        final badgeText = isOver24
+            ? 'Lanjut Shift (>24J)'
+            : (isShiftActive ? 'Shift Aktif' : 'Shift Selesai');
+
+        return SafeArea(
       top: false,
       child: Padding(
         padding: const EdgeInsets.fromLTRB(20, 12, 20, 20),
@@ -171,9 +174,7 @@ class _KasirProfileMenuSheetState extends State<_KasirProfileMenuSheet> {
                               vertical: 3,
                             ),
                             decoration: BoxDecoration(
-                              color: isShiftActive
-                                  ? const Color(0xFFDCFCE7)
-                                  : const Color(0xFFF3F4F6),
+                              color: badgeBg,
                               borderRadius: BorderRadius.circular(10),
                             ),
                             child: Row(
@@ -183,21 +184,17 @@ class _KasirProfileMenuSheetState extends State<_KasirProfileMenuSheet> {
                                   width: 6,
                                   height: 6,
                                   decoration: BoxDecoration(
-                                    color: isShiftActive
-                                        ? const Color(0xFF16A34A)
-                                        : const Color(0xFF6B7280),
+                                    color: dotColor,
                                     shape: BoxShape.circle,
                                   ),
                                 ),
                                 const SizedBox(width: 5),
                                 Text(
-                                  isShiftActive ? 'Shift Aktif' : 'Shift Selesai',
+                                  badgeText,
                                   style: GoogleFonts.plusJakartaSans(
                                     fontSize: 10.5,
                                     fontWeight: FontWeight.w700,
-                                    color: isShiftActive
-                                        ? const Color(0xFF15803D)
-                                        : const Color(0xFF4B5563),
+                                    color: textColor,
                                   ),
                                 ),
                               ],
@@ -232,15 +229,18 @@ class _KasirProfileMenuSheetState extends State<_KasirProfileMenuSheet> {
               icon: Icons.point_of_sale_outlined,
               iconColor: AppColors.roastedCoffee,
               title: 'Tutup Shift & Rekap Kas',
-              subtitle: 'Hitung kas fisik & rekonsiliasi laci',
+              subtitle: isOver24
+                  ? 'Lewat 24 jam — tutup shift & isi modal baru'
+                  : 'Hitung kas fisik & rekonsiliasi laci',
               onTap: () {
                 Navigator.pop(context);
                 Navigator.push(
                   parentContext,
                   MaterialPageRoute(
-                    builder: (_) => const KasirReportScreen(
+                    builder: (_) => KasirReportScreen(
                       initialTabIndex: 0,
-                      openCloseShiftOnStart: true,
+                      openCloseShiftOnStart: isShiftActive,
+                      reopenAfterClose: isOver24,
                     ),
                   ),
                 );
@@ -283,6 +283,8 @@ class _KasirProfileMenuSheetState extends State<_KasirProfileMenuSheet> {
           ],
         ),
       ),
+    );
+      },
     );
   }
 

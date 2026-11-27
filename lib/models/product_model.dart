@@ -12,8 +12,11 @@ class ProductModel {
   final bool trackStock;
   final bool isActive;
   final String? imageUrl;
-  final String? unit; // In-app display unit: 'cup', 'pcs', 'botol', 'pack', 'porsi', 'kg', 'liter'
+  final String?
+  unit; // In-app display unit: 'cup', 'pcs', 'botol', 'pack', 'porsi', 'kg', 'liter'
   final String? barcode; // Product SKU or barcode string
+  final int isSynced; // 0 = pending local sync, 1 = synced with Supabase
+  final DateTime? updatedAt;
 
   ProductModel({
     required this.id,
@@ -29,7 +32,11 @@ class ProductModel {
     this.imageUrl,
     this.unit = 'cup',
     this.barcode,
+    this.isSynced = 1,
+    this.updatedAt,
   });
+
+  bool get needsSync => isSynced == 0;
 
   String get displayUnit => (unit != null && unit!.isNotEmpty) ? unit! : 'cup';
 
@@ -42,44 +49,60 @@ class ProductModel {
   bool get isLowStock => trackStock && stock > 0 && stock <= minStock;
   bool get canBeSold => isActive && (!trackStock || stock > 0);
 
-  static const Set<String> _supabaseBucketPngs = {
-    'butter_croissant.png',
-    'cafe_latte.png',
-    'coffi_aren.png',
-    'dark_choco.png',
-    'iced_americano.png',
-    'matcha_latte.png',
-    'royal_thai_tea.png',
-  };
+  static const List<String> _bundledProductStems = [
+    'almond_croissant',
+    'butter_croissant',
+    'cafe_latte',
+    'coffi_aren',
+    'dark_choco',
+    'french_fries',
+    'iced_americano',
+    'matcha_latte',
+    'nasi_goreng',
+    'roti_bakar',
+    'royal_thai_tea',
+  ];
+
+  static String? _matchBundledProductAsset(String raw) {
+    final lower = raw.toLowerCase();
+    for (final stem in _bundledProductStems) {
+      if (lower == '$stem.png' ||
+          lower == '$stem.jpg' ||
+          lower == '$stem.jpg.jpg' ||
+          lower == 'assets/images/products/$stem.png' ||
+          lower == 'assets/images/products/$stem.jpg' ||
+          lower == 'assets/images/products/$stem.jpg.jpg' ||
+          lower.endsWith('/products/$stem.png') ||
+          lower.endsWith('/products/$stem.jpg')) {
+        return 'assets/images/products/$stem.png';
+      }
+    }
+    return null;
+  }
 
   static String? _resolveImageUrl(dynamic rawVal) {
     final raw = rawVal?.toString().trim();
     if (raw == null || raw.isEmpty) return null;
 
+    // Prefer fresh bundled studio product assets over legacy bucket screenshot PNGs
+    final bundledMatch = _matchBundledProductAsset(raw);
+    if (bundledMatch != null) {
+      return bundledMatch;
+    }
+
     if (raw.startsWith('http://') || raw.startsWith('https://')) {
       return raw;
     }
 
-    final lower = raw.toLowerCase();
-    if (lower.contains('french_fries')) {
-      return 'assets/images/products/french_fries.jpg.jpg';
-    }
-
-    // Normalize asset paths (including pulled .jpg and .png assets) to live Supabase Storage or valid local asset
-    if (raw.startsWith('assets/images/products/')) {
-      final fileName = raw.split('/').last;
-      final normalizedPng = fileName.toLowerCase().endsWith('.jpg')
-          ? '${fileName.substring(0, fileName.length - 4)}.png'
-          : fileName;
-      final base = SupabaseConfig.supabaseUrl.trim().replaceAll(RegExp(r'/+$'), '');
-      if (base.isNotEmpty && _supabaseBucketPngs.contains(normalizedPng)) {
-        return '$base/storage/v1/object/public/Products/$normalizedPng';
-      }
+    if (raw.startsWith('assets/')) {
       return raw;
     }
 
-    final base = SupabaseConfig.supabaseUrl.trim().replaceAll(RegExp(r'/+$'), '');
-    if (base.isNotEmpty && !raw.startsWith('assets/')) {
+    final base = SupabaseConfig.supabaseUrl.trim().replaceAll(
+      RegExp(r'/+$'),
+      '',
+    );
+    if (base.isNotEmpty) {
       final cleanPath = raw.replaceFirst(RegExp(r'^/+'), '');
       return cleanPath.startsWith('storage/v1/')
           ? '$base/$cleanPath'
@@ -90,19 +113,28 @@ class ProductModel {
   }
 
   factory ProductModel.fromMap(Map<String, dynamic> map) {
+    final rawSynced = map['is_synced'];
+    final synced = rawSynced == null
+        ? 1
+        : (rawSynced is bool
+              ? (rawSynced ? 1 : 0)
+              : ((rawSynced as num?)?.toInt() == 0 ? 0 : 1));
     return ProductModel(
       id: map['id']?.toString() ?? '',
       categoryId: map['category_id']?.toString(),
       name: map['name']?.toString() ?? '',
       description: map['description']?.toString(),
-      // Support both live Supabase column names (selling_price/purchase_price/current_stock) and legacy names
-      price: (map['selling_price'] as num?)?.toDouble() ??
+      // Support both live Supabase column names (selling_price/purchase_price/current_stock) and standard schema names (price/cost_price/stock)
+      price:
+          (map['selling_price'] as num?)?.toDouble() ??
           (map['price'] as num?)?.toDouble() ??
           0.0,
-      costPrice: (map['purchase_price'] as num?)?.toDouble() ??
+      costPrice:
+          (map['purchase_price'] as num?)?.toDouble() ??
           (map['cost_price'] as num?)?.toDouble() ??
           0.0,
-      stock: (map['current_stock'] as num?)?.toInt() ??
+      stock:
+          (map['current_stock'] as num?)?.toInt() ??
           (map['stock'] as num?)?.toInt() ??
           0,
       minStock: (map['min_stock'] as num?)?.toInt() ?? 5,
@@ -119,9 +151,33 @@ class ProductModel {
           : (map['sku']?.toString().trim().isNotEmpty == true
                 ? map['sku'].toString().trim()
                 : null),
+      isSynced: synced,
+      updatedAt: map['updated_at'] != null
+          ? DateTime.tryParse(map['updated_at'].toString())
+          : null,
     );
   }
 
+  /// Standard schema map matching `supabase/cafeku_all_in_one.sql`.
+  Map<String, dynamic> toStandardSupabaseMap({bool includeUnit = false}) {
+    return {
+      'id': id,
+      'category_id': categoryId,
+      'name': name,
+      'description': description,
+      'price': price,
+      'cost_price': costPrice,
+      'stock': stock,
+      'min_stock': minStock,
+      'track_stock': trackStock,
+      'is_active': isActive,
+      'image_url': imageUrl,
+      'barcode': barcode,
+      if (includeUnit) 'unit': displayUnit,
+    };
+  }
+
+  /// Live alternative column schema map (`selling_price`/`purchase_price`/`current_stock`).
   Map<String, dynamic> toMap() {
     return {
       'id': id,
@@ -135,6 +191,14 @@ class ProductModel {
       'is_active': isActive,
       'image_url': imageUrl,
       'barcode': barcode,
+    };
+  }
+
+  Map<String, dynamic> toLocalMap() {
+    return {
+      ...toStandardSupabaseMap(includeUnit: true),
+      'is_synced': isSynced,
+      'updated_at': updatedAt?.toIso8601String(),
     };
   }
 
@@ -152,6 +216,8 @@ class ProductModel {
     String? imageUrl,
     String? unit,
     String? barcode,
+    int? isSynced,
+    DateTime? updatedAt,
   }) {
     return ProductModel(
       id: id ?? this.id,
@@ -167,6 +233,8 @@ class ProductModel {
       imageUrl: imageUrl ?? this.imageUrl,
       unit: unit ?? this.unit,
       barcode: barcode ?? this.barcode,
+      isSynced: isSynced ?? this.isSynced,
+      updatedAt: updatedAt ?? this.updatedAt,
     );
   }
 }

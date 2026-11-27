@@ -1,6 +1,9 @@
 import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
 
+/// Global Indonesian Rupiah formatter (e.g. 32000 -> "Rp 32.000").
+String formatRupiah(num amount) => CurrencyFormatter.formatRupiah(amount);
+
 class CurrencyFormatter {
   CurrencyFormatter._();
 

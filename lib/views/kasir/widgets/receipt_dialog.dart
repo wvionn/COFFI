@@ -21,283 +21,342 @@ class ReceiptDialog extends StatelessWidget {
     required this.onNewTransaction,
   });
 
+  void _exitReceipt(BuildContext context) {
+    Navigator.of(context).pop();
+    onNewTransaction();
+  }
+
   @override
   Widget build(BuildContext context) {
     final dateFormat = DateFormat('dd/MM/yyyy HH:mm');
 
-    return Dialog(
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-      backgroundColor: Colors.transparent,
-      insetPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          // Thermal Paper Receipt Card
-          Flexible(
-            child: Container(
-              padding: const EdgeInsets.all(20),
-              decoration: BoxDecoration(
-                color: Colors.white,
-                borderRadius: BorderRadius.circular(16),
-                boxShadow: [
-                  BoxShadow(
-                    color: Colors.black.withOpacity(0.12),
-                    blurRadius: 20,
-                    offset: const Offset(0, 8),
-                  ),
-                ],
-              ),
-              child: SingleChildScrollView(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    // Success Check Icon
-                    Center(
-                      child: Container(
-                        padding: const EdgeInsets.all(10),
-                        decoration: BoxDecoration(
-                          color: AppColors.matchaGreen.withOpacity(0.12),
-                          shape: BoxShape.circle,
-                        ),
-                        child: const Icon(
-                          Icons.check_circle_rounded,
-                          color: AppColors.matchaGreen,
-                          size: 36,
-                        ),
-                      ),
+    return PopScope(
+      canPop: false,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) {
+          _exitReceipt(context);
+        }
+      },
+      child: Dialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+        backgroundColor: Colors.transparent,
+        insetPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            // Thermal Paper Receipt Card
+            Flexible(
+              child: Container(
+                padding: const EdgeInsets.all(20),
+                decoration: BoxDecoration(
+                  color: Colors.white,
+                  borderRadius: BorderRadius.circular(16),
+                  boxShadow: [
+                    BoxShadow(
+                      color: Colors.black.withOpacity(0.12),
+                      blurRadius: 20,
+                      offset: const Offset(0, 8),
                     ),
-                    const SizedBox(height: 8),
-                    Center(
-                      child: Text(
-                        'TRANSAKSI BERHASIL',
-                        style: GoogleFonts.plusJakartaSans(
-                          fontSize: 15,
-                          fontWeight: FontWeight.w800,
-                          color: AppColors.matchaGreen,
+                  ],
+                ),
+                child: SingleChildScrollView(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      // Success Check Icon
+                      Center(
+                        child: Container(
+                          padding: const EdgeInsets.all(10),
+                          decoration: BoxDecoration(
+                            color: AppColors.matchaGreen.withOpacity(0.12),
+                            shape: BoxShape.circle,
+                          ),
+                          child: const Icon(
+                            Icons.check_circle_rounded,
+                            color: AppColors.matchaGreen,
+                            size: 36,
+                          ),
                         ),
                       ),
-                    ),
-                    Center(
-                      child: Text(
-                        'Pesanan telah diteruskan ke layar dapur',
-                        style: GoogleFonts.plusJakartaSans(
-                          fontSize: 11,
-                          color: AppColors.textSecondary,
+                      const SizedBox(height: 8),
+                      Center(
+                        child: Text(
+                          'TRANSAKSI BERHASIL',
+                          style: GoogleFonts.plusJakartaSans(
+                            fontSize: 15,
+                            fontWeight: FontWeight.w800,
+                            color: AppColors.matchaGreen,
+                          ),
                         ),
                       ),
-                    ),
-
-                    const SizedBox(height: 16),
-                    _buildDashedLine(),
-                    const SizedBox(height: 12),
-
-                    // Cafe Header
-                    Center(
-                      child: Text(
-                        'COFFI COFFEE & RESTO',
-                        style: GoogleFonts.courierPrime(
-                          fontSize: 14,
-                          fontWeight: FontWeight.bold,
-                          letterSpacing: 0.5,
+                      Center(
+                        child: Text(
+                          'Pesanan telah diteruskan ke layar dapur',
+                          style: GoogleFonts.plusJakartaSans(
+                            fontSize: 11,
+                            color: AppColors.textSecondary,
+                          ),
                         ),
                       ),
-                    ),
-                    Center(
-                      child: Text(
-                        'Jl. Kampus Merdeka No. 42',
-                        style: GoogleFonts.courierPrime(fontSize: 11),
+
+                      const SizedBox(height: 16),
+                      _buildDashedLine(),
+                      const SizedBox(height: 12),
+
+                      // Cafe Header
+                      Center(
+                        child: Text(
+                          'COFFI COFFEE & RESTO',
+                          style: GoogleFonts.courierPrime(
+                            fontSize: 14,
+                            fontWeight: FontWeight.bold,
+                            letterSpacing: 0.5,
+                          ),
+                        ),
                       ),
-                    ),
+                      Center(
+                        child: Text(
+                          'Jl. Kampus Merdeka No. 42',
+                          style: GoogleFonts.courierPrime(fontSize: 11),
+                        ),
+                      ),
 
-                    const SizedBox(height: 10),
-                    _buildDashedLine(),
-                    const SizedBox(height: 10),
+                      const SizedBox(height: 10),
+                      _buildDashedLine(),
+                      const SizedBox(height: 10),
 
-                    // Metadata
-                    _buildReceiptRow('No. Struk', order.invoiceNumber),
-                    _buildReceiptRow('Waktu', dateFormat.format(order.createdAt)),
-                    _buildReceiptRow('Kasir', order.cashierName ?? 'Siti Rahma'),
-                    _buildReceiptRow(
-                      'Atas Nama',
-                      order.customerName?.isNotEmpty == true ? order.customerName! : 'Pelanggan',
-                      isBold: true,
-                    ),
+                      // Metadata
+                      _buildReceiptRow('No. Struk', order.invoiceNumber),
+                      _buildReceiptRow(
+                        'Antrean',
+                        '${order.displayQueueNumber} • ${order.orderTypeLabel}',
+                        isBold: true,
+                      ),
+                      _buildReceiptRow(
+                        'Waktu',
+                        dateFormat.format(order.createdAt),
+                      ),
+                      _buildReceiptRow(
+                        'Kasir',
+                        order.cashierName ?? 'Siti Rahma',
+                      ),
+                      _buildReceiptRow(
+                        'Atas Nama',
+                        order.customerName?.isNotEmpty == true
+                            ? order.customerName!
+                            : 'Pelanggan',
+                        isBold: true,
+                      ),
 
-                    const SizedBox(height: 10),
-                    _buildDashedLine(),
-                    const SizedBox(height: 10),
+                      const SizedBox(height: 10),
+                      _buildDashedLine(),
+                      const SizedBox(height: 10),
 
-                    // Order Items
-                    ...order.items.map((item) {
-                      return Padding(
-                        padding: const EdgeInsets.only(bottom: 8),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Row(
-                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                              children: [
-                                Expanded(
-                                  child: Text(
-                                    '${item.quantity}x ${item.productName}',
+                      // Order Items
+                      ...order.items.map((item) {
+                        return Padding(
+                          padding: const EdgeInsets.only(bottom: 8),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Row(
+                                mainAxisAlignment:
+                                    MainAxisAlignment.spaceBetween,
+                                children: [
+                                  Expanded(
+                                    child: Text(
+                                      '${item.quantity}x ${item.productName}',
+                                      style: GoogleFonts.courierPrime(
+                                        fontSize: 12,
+                                        fontWeight: FontWeight.w700,
+                                      ),
+                                    ),
+                                  ),
+                                  Text(
+                                    CurrencyFormatter.format(item.subtotal),
                                     style: GoogleFonts.courierPrime(
                                       fontSize: 12,
                                       fontWeight: FontWeight.w700,
                                     ),
                                   ),
-                                ),
-                                Text(
-                                  CurrencyFormatter.format(item.subtotal),
-                                  style: GoogleFonts.courierPrime(
-                                    fontSize: 12,
-                                    fontWeight: FontWeight.w700,
-                                  ),
-                                ),
-                              ],
-                            ),
-                            if (item.notes != null && item.notes!.isNotEmpty)
-                              Padding(
-                                padding: const EdgeInsets.only(left: 12, top: 2),
-                                child: Text(
-                                  '* ${item.notes}',
-                                  style: GoogleFonts.courierPrime(
-                                    fontSize: 10,
-                                    color: Colors.black87,
-                                    fontStyle: FontStyle.italic,
-                                  ),
-                                ),
+                                ],
                               ),
-                          ],
+                              if (item.notes != null && item.notes!.isNotEmpty)
+                                Padding(
+                                  padding: const EdgeInsets.only(
+                                    left: 12,
+                                    top: 2,
+                                  ),
+                                  child: Text(
+                                    '* ${item.notes}',
+                                    style: GoogleFonts.courierPrime(
+                                      fontSize: 10,
+                                      color: Colors.black87,
+                                      fontStyle: FontStyle.italic,
+                                    ),
+                                  ),
+                                ),
+                            ],
+                          ),
+                        );
+                      }),
+
+                      const SizedBox(height: 8),
+                      _buildDashedLine(),
+                      const SizedBox(height: 8),
+
+                      // Summary & Payment
+                      _buildReceiptRow(
+                        'Subtotal',
+                        CurrencyFormatter.format(order.subtotalAmount),
+                      ),
+                      if (order.taxAmount > 0)
+                        _buildReceiptRow(
+                          order.effectiveTaxLabel,
+                          CurrencyFormatter.format(order.taxAmount),
                         ),
-                      );
-                    }),
+                      const SizedBox(height: 4),
+                      _buildReceiptRow(
+                        'TOTAL BAYAR',
+                        CurrencyFormatter.format(order.totalAmount),
+                        isBold: true,
+                        isLarge: true,
+                      ),
+                      const SizedBox(height: 6),
+                      _buildReceiptRow(
+                        'Metode Bayar',
+                        paymentMethod.toUpperCase(),
+                      ),
+                      _buildReceiptRow(
+                        'Uang Diterima',
+                        CurrencyFormatter.format(amountPaid),
+                      ),
+                      _buildReceiptRow(
+                        'Kembalian',
+                        CurrencyFormatter.format(changeAmount),
+                        isBold: true,
+                      ),
 
-                    const SizedBox(height: 8),
-                    _buildDashedLine(),
-                    const SizedBox(height: 8),
+                      const SizedBox(height: 12),
+                      _buildDashedLine(),
+                      const SizedBox(height: 12),
 
-                    // Summary & Payment
-                    _buildReceiptRow('Subtotal', CurrencyFormatter.format(order.subtotalAmount)),
-                    _buildReceiptRow('PB1 / Pajak Resto (10%)', CurrencyFormatter.format(order.taxAmount)),
-                    const SizedBox(height: 4),
-                    _buildReceiptRow('TOTAL BAYAR', CurrencyFormatter.format(order.totalAmount), isBold: true, isLarge: true),
-                    const SizedBox(height: 6),
-                    _buildReceiptRow('Metode Bayar', paymentMethod.toUpperCase()),
-                    _buildReceiptRow('Uang Diterima', CurrencyFormatter.format(amountPaid)),
-                    _buildReceiptRow('Kembalian', CurrencyFormatter.format(changeAmount), isBold: true),
-
-                    const SizedBox(height: 12),
-                    _buildDashedLine(),
-                    const SizedBox(height: 12),
-
-                    Center(
-                      child: Text(
-                        'Terima Kasih Atas Kunjungan Anda!',
-                        style: GoogleFonts.courierPrime(
-                          fontSize: 11,
-                          fontStyle: FontStyle.italic,
+                      Center(
+                        child: Text(
+                          'Terima Kasih Atas Kunjungan Anda!',
+                          style: GoogleFonts.courierPrime(
+                            fontSize: 11,
+                            fontStyle: FontStyle.italic,
+                          ),
                         ),
                       ),
-                    ),
-                    Center(
-                      child: Text(
-                        'Wifi: COFFI_Guest / Pass: kopienak',
-                        style: GoogleFonts.courierPrime(fontSize: 10),
+                      Center(
+                        child: Text(
+                          'Wifi: COFFI_Guest / Pass: kopienak',
+                          style: GoogleFonts.courierPrime(fontSize: 10),
+                        ),
                       ),
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
               ),
             ),
-          ),
 
-          const SizedBox(height: 16),
+            const SizedBox(height: 16),
 
-          // Action Buttons
-          Container(
-            padding: const EdgeInsets.all(12),
-            decoration: BoxDecoration(
-              color: Colors.white,
-              borderRadius: BorderRadius.circular(16),
-            ),
-            child: Column(
-              children: [
-                Row(
-                  children: [
-                    Expanded(
-                      child: OutlinedButton.icon(
-                        style: OutlinedButton.styleFrom(
-                          padding: const EdgeInsets.symmetric(vertical: 12),
+            // Action Buttons
+            Container(
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: Colors.white,
+                borderRadius: BorderRadius.circular(16),
+              ),
+              child: Column(
+                children: [
+                  Row(
+                    children: [
+                      Expanded(
+                        child: OutlinedButton.icon(
+                          style: OutlinedButton.styleFrom(
+                            padding: const EdgeInsets.symmetric(vertical: 12),
+                          ),
+                          onPressed: () {
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              const SnackBar(
+                                content: Text(
+                                  '🖨️ Mencetak struk ke Printer Bluetooth Thermal 58mm...',
+                                ),
+                                duration: Duration(seconds: 2),
+                              ),
+                            );
+                          },
+                          icon: const Icon(Icons.print_rounded, size: 18),
+                          label: const Text('Cetak Struk'),
                         ),
-                        onPressed: () {
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            const SnackBar(
-                              content: Text('🖨️ Mencetak struk ke Printer Bluetooth Thermal 58mm...'),
-                              duration: Duration(seconds: 2),
-                            ),
-                          );
-                        },
-                        icon: const Icon(Icons.print_rounded, size: 18),
-                        label: const Text('Cetak Struk'),
                       ),
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: OutlinedButton.icon(
-                        style: OutlinedButton.styleFrom(
-                          padding: const EdgeInsets.symmetric(vertical: 12),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: OutlinedButton.icon(
+                          style: OutlinedButton.styleFrom(
+                            padding: const EdgeInsets.symmetric(vertical: 12),
+                          ),
+                          onPressed: () {
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              const SnackBar(
+                                content: Text(
+                                  '💬 Menyiapkan struk digital untuk dikirim ke WhatsApp...',
+                                ),
+                                duration: Duration(seconds: 2),
+                              ),
+                            );
+                          },
+                          icon: const Icon(Icons.share_rounded, size: 18),
+                          label: const Text('Kirim WA'),
                         ),
-                        onPressed: () {
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            const SnackBar(
-                              content: Text('💬 Menyiapkan struk digital untuk dikirim ke WhatsApp...'),
-                              duration: Duration(seconds: 2),
-                            ),
-                          );
-                        },
-                        icon: const Icon(Icons.share_rounded, size: 18),
-                        label: const Text('Kirim WA'),
                       ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 8),
-                SizedBox(
-                  width: double.infinity,
-                  child: ElevatedButton(
-                    onPressed: () {
-                      Navigator.pop(context);
-                      onNewTransaction();
-                    },
-                    child: const Text('➕ Transaksi Baru'),
+                    ],
                   ),
-                ),
-              ],
+                  const SizedBox(height: 8),
+                  SizedBox(
+                    width: double.infinity,
+                    child: ElevatedButton(
+                      onPressed: () => _exitReceipt(context),
+                      child: const Text('➕ Transaksi Baru'),
+                    ),
+                  ),
+                ],
+              ),
             ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }
 
-  Widget _buildReceiptRow(String label, String value, {bool isBold = false, bool isLarge = false}) {
+  Widget _buildReceiptRow(
+    String label,
+    String value, {
+    bool isBold = false,
+    bool isLarge = false,
+  }) {
+    final style = GoogleFonts.courierPrime(
+      fontSize: isLarge ? 13 : 11,
+      fontWeight: isBold ? FontWeight.bold : FontWeight.normal,
+    );
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 2),
       child: Row(
-        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(
-            label,
-            style: GoogleFonts.courierPrime(
-              fontSize: isLarge ? 13 : 11,
-              fontWeight: isBold ? FontWeight.bold : FontWeight.normal,
-            ),
-          ),
-          Text(
-            value,
-            style: GoogleFonts.courierPrime(
-              fontSize: isLarge ? 13 : 11,
-              fontWeight: isBold ? FontWeight.bold : FontWeight.normal,
+          Text(label, style: style),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              value,
+              textAlign: TextAlign.right,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: style,
             ),
           ),
         ],

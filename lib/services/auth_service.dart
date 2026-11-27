@@ -8,6 +8,13 @@ class AuthService {
 
   ProfileModel? _currentProfile;
   ProfileModel? get currentProfile => _currentProfile;
+  final ValueNotifier<ProfileModel?> profileNotifier =
+      ValueNotifier<ProfileModel?>(null);
+
+  void _setCurrentProfile(ProfileModel? profile) {
+    _currentProfile = profile;
+    profileNotifier.value = profile;
+  }
 
   // Demo accounts for fast testing & presentation
   final List<ProfileModel> _demoStaffList = [
@@ -75,6 +82,23 @@ class AuthService {
     }
   }
 
+  void setStaffActive(String staffId, bool isActive) {
+    final idx = _demoStaffList.indexWhere((s) => s.id == staffId);
+    if (idx != -1) {
+      _demoStaffList[idx] = _demoStaffList[idx].copyWith(isActive: isActive);
+    }
+    final sb = SupabaseService.instance;
+    if (sb.isConnected) {
+      sb.client
+          .from('profiles')
+          .update({'is_active': isActive})
+          .eq('id', staffId)
+          .catchError((e) {
+            debugPrint('Error setStaffActive: $e');
+          });
+    }
+  }
+
   void deleteStaff(String staffId) {
     _demoStaffList.removeWhere((s) => s.id == staffId);
     final sb = SupabaseService.instance;
@@ -112,7 +136,7 @@ class AuthService {
             isActive: true,
           );
           await sb.client.from('profiles').upsert(newProfile.toMap());
-          _currentProfile = newProfile;
+          _setCurrentProfile(newProfile);
           return _currentProfile;
         }
       } catch (e) {
@@ -130,7 +154,7 @@ class AuthService {
       isActive: true,
     );
     _demoStaffList.add(newDemoUser);
-    _currentProfile = newDemoUser;
+    _setCurrentProfile(newDemoUser);
     return _currentProfile;
   }
 
@@ -143,7 +167,7 @@ class AuthService {
       email: 'guest@coffi.com',
       isActive: true,
     );
-    _currentProfile = guestProfile;
+    _setCurrentProfile(guestProfile);
     return guestProfile;
   }
 
@@ -174,11 +198,11 @@ class AuthService {
             final profile = ProfileModel.fromMap(profileData);
             // Safety check: auto-correct role if email is explicitly a role-specific account
             if ((cleanEmail.contains('dapur') || cleanEmail.contains('barista')) && !profile.isDapur) {
-              _currentProfile = profile.copyWith(role: 'dapur');
+              _setCurrentProfile(profile.copyWith(role: 'dapur'));
             } else if ((cleanEmail.contains('kasir') || cleanEmail.contains('cashier')) && !profile.isKasir) {
-              _currentProfile = profile.copyWith(role: 'kasir');
+              _setCurrentProfile(profile.copyWith(role: 'kasir'));
             } else {
-              _currentProfile = profile;
+              _setCurrentProfile(profile);
             }
             return _currentProfile;
           } else {
@@ -207,12 +231,14 @@ class AuthService {
               }
             }
 
-            _currentProfile = ProfileModel(
-              id: res.user!.id,
-              fullName: resolvedName,
-              role: resolvedRole,
-              email: cleanEmail,
-              isActive: true,
+            _setCurrentProfile(
+              ProfileModel(
+                id: res.user!.id,
+                fullName: resolvedName,
+                role: resolvedRole,
+                email: cleanEmail,
+                isActive: true,
+              ),
             );
 
             // Persist the profile to Supabase so it has a persistent role
@@ -234,7 +260,7 @@ class AuthService {
               .where((u) => u.isActive && u.email?.toLowerCase() == cleanEmail)
               .toList();
           if (matched.isNotEmpty) {
-            _currentProfile = matched.first;
+            _setCurrentProfile(matched.first);
             return _currentProfile;
           }
         }
@@ -244,25 +270,26 @@ class AuthService {
 
     // Demo email login fallback: match registered demo staff by email
     final lower = email.toLowerCase();
-    final matched = _demoStaffList
-        .where((u) => u.isActive && u.email?.toLowerCase() == lower)
+    final matchedAny = _demoStaffList
+        .where((u) => u.email?.toLowerCase() == lower)
         .toList();
-    if (matched.isNotEmpty) {
-      _currentProfile = matched.first;
+    if (matchedAny.isNotEmpty) {
+      if (!matchedAny.first.isActive) return null;
+      _setCurrentProfile(matchedAny.first);
       return _currentProfile;
     }
 
     // Otherwise pick role by keyword in the email
     if (lower.contains('admin')) {
-      _currentProfile = _demoStaffList[0];
+      _setCurrentProfile(_demoStaffList[0]);
     } else if (lower.contains('dapur') || lower.contains('barista')) {
-      _currentProfile = _demoStaffList[2];
+      _setCurrentProfile(_demoStaffList[2]);
     } else if (lower.contains('user') ||
         lower.contains('pelanggan') ||
         lower.contains('customer')) {
-      _currentProfile = _demoStaffList[3];
+      _setCurrentProfile(_demoStaffList[3]);
     } else {
-      _currentProfile = _demoStaffList[1];
+      _setCurrentProfile(_demoStaffList[1]);
     }
     return _currentProfile;
   }
@@ -312,6 +339,6 @@ class AuthService {
         await sb.client.auth.signOut();
       } catch (_) {}
     }
-    _currentProfile = null;
+    _setCurrentProfile(null);
   }
 }

@@ -1,8 +1,11 @@
 import 'dart:async';
 import 'package:flutter/foundation.dart';
+import '../core/constants/order_status.dart';
 import '../core/utils/sound_service.dart';
 import '../models/order_model.dart';
 import '../models/profile_model.dart';
+import '../services/auth_service.dart';
+import '../services/local_sync_store.dart';
 import '../services/supabase_service.dart';
 import 'cart_provider.dart';
 
@@ -13,14 +16,20 @@ class OrderProvider extends ChangeNotifier {
   bool _isLoading = false;
   OrderModel? _incomingAlertOrder;
   bool _soundEnabled = true;
+  String? _errorMessage;
+  String? _lastSyncedProfileId;
+  final Set<String> _sessionCustomerOrderIds = <String>{};
 
   StreamSubscription? _ordersSubscription;
   StreamSubscription? _alertSubscription;
+  VoidCallback? _profileListener;
 
   List<OrderModel> get orders => _orders;
   bool get isLoading => _isLoading;
   OrderModel? get incomingAlertOrder => _incomingAlertOrder;
   bool get soundEnabled => _soundEnabled;
+  String? get errorMessage => _errorMessage;
+  String? get lastSyncedProfileId => _lastSyncedProfileId;
 
   // Kitchen KDS & Cashier categorizations
   List<OrderModel> get waitingValidationOrders => _orders.where((o) => o.isWaitingValidation).toList();
@@ -32,7 +41,6 @@ class OrderProvider extends ChangeNotifier {
 
   int get activeTicketsCount => newKitchenOrders.length + inProgressKitchenOrders.length;
   List<OrderModel> get activeOrders => _orders.where((o) => !o.isCompleted && !o.isCancelled).toList();
-  String? get errorMessage => null;
 
   OrderProvider() {
     init();
@@ -42,7 +50,10 @@ class OrderProvider extends ChangeNotifier {
     _isLoading = true;
     notifyListeners();
 
-    _orders = await _service.fetchOrders();
+    _orders = await _service.fetchOrders(
+      filterCustomerId: AuthService.instance.currentProfile?.id,
+    );
+    _lastSyncedProfileId = AuthService.instance.currentProfile?.id;
     _isLoading = false;
     notifyListeners();
 
@@ -60,6 +71,38 @@ class OrderProvider extends ChangeNotifier {
       }
       notifyListeners();
     });
+
+    if (_profileListener == null) {
+      _profileListener = () {
+        if (AuthService.instance.profileNotifier.value == null) {
+          _sessionCustomerOrderIds.clear();
+          _incomingAlertOrder = null;
+          _lastSyncedProfileId = null;
+          notifyListeners();
+        }
+      };
+      AuthService.instance.profileNotifier.addListener(_profileListener!);
+    }
+  }
+
+  void clearCustomerSession() {
+    _sessionCustomerOrderIds.clear();
+    _lastSyncedProfileId = null;
+    notifyListeners();
+  }
+
+  Future<void> syncAfterLogin(ProfileModel? profile) async {
+    _sessionCustomerOrderIds.clear();
+    _errorMessage = null;
+    _isLoading = true;
+    notifyListeners();
+
+    await _service.syncPendingData();
+    _orders = await _service.fetchOrders(filterCustomerId: profile?.id);
+    _lastSyncedProfileId = profile?.id;
+
+    _isLoading = false;
+    notifyListeners();
   }
 
   void toggleSoundAlert() {
@@ -72,12 +115,21 @@ class OrderProvider extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<void> refreshOrders() async {
-    _orders = await _service.fetchOrders();
+  Future<void> refreshOrders({String? customerId}) async {
+    _errorMessage = null;
+    await _service.syncPendingData();
+    _orders = await _service.fetchOrders(
+      filterCustomerId: customerId ?? AuthService.instance.currentProfile?.id,
+    );
+    if (customerId != null || AuthService.instance.currentProfile != null) {
+      _lastSyncedProfileId =
+          customerId ?? AuthService.instance.currentProfile?.id;
+    }
     notifyListeners();
   }
 
   Future<bool> updateStatus(String orderId, String newStatus) async {
+    _errorMessage = null;
     // Optimistically update local state so Antrean & Dapur react immediately without stale cards
     final idx = _orders.indexWhere((o) => o.id == orderId);
     OrderModel? previousOrder;
@@ -93,24 +145,97 @@ class OrderProvider extends ChangeNotifier {
     final success = await _service.updateOrderStatus(orderId, newStatus);
     if (success) {
       SoundService.playSuccessChime();
-    } else if (previousOrder != null && idx != -1 && idx < _orders.length) {
-      _orders[idx] = previousOrder;
+    } else {
+      _errorMessage =
+          _service.lastOrderError ?? 'Gagal memperbarui status pesanan.';
+      if (previousOrder != null && idx != -1 && idx < _orders.length) {
+        _orders[idx] = previousOrder;
+      }
       notifyListeners();
     }
     return success;
   }
 
-  Future<bool> toggleItemChecklist(String orderId, String itemId, bool currentVal) async {
-    return await _service.toggleOrderItemCompleted(orderId, itemId, !currentVal);
+  Future<bool> toggleItemChecklist(
+    String orderId,
+    String itemId,
+    bool currentVal,
+  ) async {
+    final nextVal = !currentVal;
+    final idx = _orders.indexWhere((o) => o.id == orderId);
+    if (idx != -1) {
+      final order = _orders[idx];
+      final updatedItems = order.items
+          .map((item) => item.id == itemId ? item.copyWith(isCompleted: nextVal) : item)
+          .toList();
+      _orders[idx] = order.copyWith(items: updatedItems);
+      notifyListeners();
+    }
+    return await _service.toggleOrderItemCompleted(orderId, itemId, nextVal);
   }
 
-  List<OrderModel> getCustomerOrders({String? customerId, String? customerName}) {
+  /// Completes kitchen preparation regardless of manual checklist state:
+  /// marks all items as completed and transitions status to [OrderStatuses.ready].
+  Future<bool> completeKitchenOrder(String orderId) async {
+    final idx = _orders.indexWhere((o) => o.id == orderId);
+    if (idx != -1) {
+      final order = _orders[idx];
+      final completedItems =
+          order.items.map((item) => item.copyWith(isCompleted: true)).toList();
+      _orders[idx] = order.copyWith(items: completedItems);
+      notifyListeners();
+    }
+
+    await _service.markAllOrderItemsCompleted(orderId);
+    return await updateStatus(orderId, OrderStatuses.ready);
+  }
+
+  static String _normalizePersonName(String? raw) {
+    if (raw == null || raw.trim().isEmpty) return '';
+    return raw
+        .replaceAll(RegExp(r'\s*\((Pelanggan|Guest)\)\s*', caseSensitive: false), ' ')
+        .replaceAll(RegExp(r'\s+'), ' ')
+        .trim()
+        .toLowerCase();
+  }
+
+  List<OrderModel> getCustomerOrders({
+    String? customerId,
+    String? customerName,
+    String? customerEmail,
+  }) {
+    final normalizedProfileName = _normalizePersonName(customerName);
+    final isGenericProfileName =
+        normalizedProfileName.isEmpty ||
+        normalizedProfileName == 'pelanggan' ||
+        normalizedProfileName == 'tamu' ||
+        normalizedProfileName == 'guest';
+
     return _orders.where((o) {
-      if (customerId != null && o.customerId == customerId) return true;
-      if (customerName != null &&
-          customerName.isNotEmpty &&
-          o.customerName?.toLowerCase().trim() == customerName.toLowerCase().trim()) {
+      if (_sessionCustomerOrderIds.contains(o.id)) return true;
+      if (customerId != null &&
+          customerId.isNotEmpty &&
+          o.customerId == customerId) {
         return true;
+      }
+      if (LocalSyncStore.instance.isOrderOwnedBy(
+        o.id,
+        customerId: customerId,
+        email: customerEmail,
+      )) {
+        return true;
+      }
+      final hasDifferentExplicitOwner =
+          o.customerId != null &&
+          o.customerId!.isNotEmpty &&
+          customerId != null &&
+          customerId.isNotEmpty &&
+          o.customerId != customerId;
+      if (!hasDifferentExplicitOwner && !isGenericProfileName) {
+        final orderName = _normalizePersonName(o.customerName);
+        if (orderName.isNotEmpty && orderName == normalizedProfileName) {
+          return true;
+        }
       }
       return false;
     }).toList();
@@ -131,7 +256,7 @@ class OrderProvider extends ChangeNotifier {
     required double amountPaid,
     required double changeAmount,
     String? generalNotes,
-    String initialStatus = 'pending',
+    String initialStatus = OrderStatuses.pending,
   }) async {
     _isLoading = true;
     notifyListeners();
@@ -153,6 +278,16 @@ class OrderProvider extends ChangeNotifier {
       generalNotes: generalNotes,
       initialStatus: initialStatus,
     );
+
+    if (order != null) {
+      if (cashierId == null ||
+          initialStatus == OrderStatuses.waitingValidation) {
+        _sessionCustomerOrderIds.add(order.id);
+      }
+      if (!_orders.any((o) => o.id == order.id)) {
+        _orders = [order, ..._orders];
+      }
+    }
 
     _isLoading = false;
     notifyListeners();
@@ -178,7 +313,7 @@ class OrderProvider extends ChangeNotifier {
       amountPaid: cart.totalAmount,
       changeAmount: 0,
       generalNotes: cart.generalNotes,
-      initialStatus: 'pending',
+      initialStatus: OrderStatuses.waitingValidation,
     );
     return order != null;
   }
@@ -187,6 +322,9 @@ class OrderProvider extends ChangeNotifier {
   void dispose() {
     _ordersSubscription?.cancel();
     _alertSubscription?.cancel();
+    if (_profileListener != null) {
+      AuthService.instance.profileNotifier.removeListener(_profileListener!);
+    }
     super.dispose();
   }
 }

@@ -4,6 +4,7 @@ import 'package:google_fonts/google_fonts.dart';
 import 'package:provider/provider.dart';
 import '../../core/constants/app_colors.dart';
 import '../../providers/auth_provider.dart';
+import '../../providers/order_provider.dart';
 import '../customer/customer_main_screen.dart';
 import 'login_screen.dart';
 import 'widgets/auth_text_field.dart';
@@ -66,6 +67,12 @@ class _RegisterScreenState extends State<RegisterScreen> {
     if (!mounted) return;
 
     if (success) {
+      try {
+        await context.read<OrderProvider>().syncAfterLogin(
+          auth.currentProfile,
+        );
+      } catch (_) {}
+      if (!mounted) return;
       Navigator.pushReplacement(
         context,
         MaterialPageRoute(builder: (_) => const CustomerMainScreen()),

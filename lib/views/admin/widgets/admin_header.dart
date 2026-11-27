@@ -385,29 +385,23 @@ class AdminProductImage extends StatelessWidget {
   }
 
   static const List<String> _bundledProductAssets = [
-    'butter_croissant.jpg',
+    'almond_croissant.png',
     'butter_croissant.png',
-    'cafe_latte.jpg',
     'cafe_latte.png',
-    'coffi_aren.jpg',
     'coffi_aren.png',
-    'dark_choco.jpg',
     'dark_choco.png',
-    'french_fries.jpg.jpg',
+    'french_fries.png',
     'iced_americano.png',
-    'matcha_latte.jpg',
     'matcha_latte.png',
-    'royal_thai_tea.jpg',
+    'nasi_goreng.png',
+    'roti_bakar.png',
     'royal_thai_tea.png',
   ];
 
   String? _localFallbackAsset(String rawUrl) {
     final lower = rawUrl.toLowerCase();
     for (final fileName in _bundledProductAssets) {
-      final stem = fileName
-          .replaceAll('.jpg.jpg', '')
-          .replaceAll('.jpg', '')
-          .replaceAll('.png', '');
+      final stem = fileName.replaceAll('.png', '');
       if (lower.contains(stem)) {
         return 'assets/images/products/$fileName';
       }
@@ -435,22 +429,14 @@ class AdminProductImage extends StatelessWidget {
     }
 
     if (resolved.startsWith('assets/')) {
-      final lowerRes = resolved.toLowerCase();
-      final String? altAsset =
-          lowerRes.endsWith('.jpg') && !lowerRes.endsWith('.jpg.jpg')
-              ? (lowerRes.contains('french_fries')
-                  ? 'assets/images/products/french_fries.jpg.jpg'
-                  : '${resolved.substring(0, resolved.length - 4)}.png')
-              : (lowerRes.endsWith('.png')
-                  ? '${resolved.substring(0, resolved.length - 4)}.jpg'
-                  : null);
+      final fallback = _localFallbackAsset(resolved);
       return Image.asset(
         resolved,
         fit: BoxFit.cover,
         errorBuilder: (_, __, ___) {
-          if (altAsset != null) {
+          if (fallback != null && fallback != resolved) {
             return Image.asset(
-              altAsset,
+              fallback,
               fit: BoxFit.cover,
               errorBuilder: (_, __, ___) => _placeholder(),
             );

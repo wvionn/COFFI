@@ -6,7 +6,6 @@ import '../../../core/utils/currency_formatter.dart';
 import '../../../providers/auth_provider.dart';
 import '../../../providers/cart_provider.dart';
 import '../../../providers/order_provider.dart';
-import '../../../providers/table_provider.dart';
 
 class CustomerCartSheet extends StatefulWidget {
   final VoidCallback onOrderPlaced;
@@ -42,20 +41,9 @@ class _CustomerCartSheetState extends State<CustomerCartSheet> {
 
   Future<void> _submitOrder() async {
     final cart = context.read<CartProvider>();
-    final tableProv = context.read<TableProvider>();
     final auth = context.read<AuthProvider>();
 
     if (cart.items.isEmpty) return;
-
-    if (cart.isDineIn && cart.selectedTable == null) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Silakan pilih nomor meja untuk pesanan Dine In.'),
-          backgroundColor: AppColors.berryRed,
-        ),
-      );
-      return;
-    }
 
     setState(() => _isSubmitting = true);
 
@@ -72,17 +60,15 @@ class _CustomerCartSheetState extends State<CustomerCartSheet> {
     setState(() => _isSubmitting = false);
 
     if (success) {
-      if (cart.isDineIn && cart.selectedTable != null) {
-        final orderId = orderProv.activeOrders.isNotEmpty ? orderProv.activeOrders.first.id : 'order_';
-        await tableProv.occupyTable(cart.selectedTable!.id, orderId);
-      }
       cart.clearCart();
       Navigator.pop(context);
       widget.onOrderPlaced();
     } else {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text(orderProv.errorMessage ?? 'Gagal membuat pesanan. Coba lagi.'),
+          content: Text(
+            orderProv.errorMessage ?? 'Gagal membuat pesanan. Coba lagi.',
+          ),
           backgroundColor: AppColors.berryRed,
         ),
       );
@@ -92,7 +78,6 @@ class _CustomerCartSheetState extends State<CustomerCartSheet> {
   @override
   Widget build(BuildContext context) {
     final cart = context.watch<CartProvider>();
-    final tableProv = context.watch<TableProvider>();
 
     return Container(
       constraints: BoxConstraints(
@@ -219,14 +204,17 @@ class _CustomerCartSheetState extends State<CustomerCartSheet> {
                     ),
                   )
                 : ListView(
-                    padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 20,
+                      vertical: 14,
+                    ),
                     children: [
                       // Order Mode Switcher
                       Row(
                         children: [
                           Expanded(
                             child: _buildModeToggle(
-                              title: 'Dine In (Santap Kafe)',
+                              title: 'Dine In (Makan di Tempat)',
                               isSelected: cart.isDineIn,
                               onTap: () => cart.setOrderType('dine_in'),
                             ),
@@ -234,18 +222,13 @@ class _CustomerCartSheetState extends State<CustomerCartSheet> {
                           const SizedBox(width: 10),
                           Expanded(
                             child: _buildModeToggle(
-                              title: 'Take Away (Bungkus)',
+                              title: 'Take Away (Bawa Pulang)',
                               isSelected: cart.isTakeaway,
                               onTap: () => cart.setOrderType('takeaway'),
                             ),
                           ),
                         ],
                       ),
-
-                      if (cart.isDineIn) ...[
-                        const SizedBox(height: 14),
-                        _buildTableSelector(context, cart, tableProv),
-                      ],
 
                       const SizedBox(height: 18),
 
@@ -285,14 +268,17 @@ class _CustomerCartSheetState extends State<CustomerCartSheet> {
                                     ),
                                     const SizedBox(height: 3),
                                     Text(
-                                      CurrencyFormatter.formatRupiah(item.unitPrice),
+                                      CurrencyFormatter.formatRupiah(
+                                        item.unitPrice,
+                                      ),
                                       style: GoogleFonts.plusJakartaSans(
                                         fontSize: 12.5,
                                         fontWeight: FontWeight.w600,
                                         color: AppColors.figmaHazelnut,
                                       ),
                                     ),
-                                    if (item.notes != null && item.notes!.isNotEmpty) ...[
+                                    if (item.notes != null &&
+                                        item.notes!.isNotEmpty) ...[
                                       const SizedBox(height: 4),
                                       Text(
                                         'Catatan: ${item.notes}',
@@ -311,10 +297,13 @@ class _CustomerCartSheetState extends State<CustomerCartSheet> {
                               Row(
                                 children: [
                                   IconButton(
-                                    icon: const Icon(Icons.remove_circle_outline_rounded),
+                                    icon: const Icon(
+                                      Icons.remove_circle_outline_rounded,
+                                    ),
                                     color: AppColors.figmaCoffee,
                                     iconSize: 22,
-                                    onPressed: () => cart.decrementItem(item.id),
+                                    onPressed: () =>
+                                        cart.decrementItem(item.id),
                                   ),
                                   Text(
                                     '${item.quantity}',
@@ -325,10 +314,13 @@ class _CustomerCartSheetState extends State<CustomerCartSheet> {
                                     ),
                                   ),
                                   IconButton(
-                                    icon: const Icon(Icons.add_circle_outline_rounded),
+                                    icon: const Icon(
+                                      Icons.add_circle_outline_rounded,
+                                    ),
                                     color: AppColors.figmaCoffee,
                                     iconSize: 22,
-                                    onPressed: () => cart.incrementItem(item.id),
+                                    onPressed: () =>
+                                        cart.incrementItem(item.id),
                                   ),
                                 ],
                               ),
@@ -344,13 +336,21 @@ class _CustomerCartSheetState extends State<CustomerCartSheet> {
                         controller: _notesController,
                         decoration: InputDecoration(
                           hintText: 'Tambahkan instruksi / catatan pesanan...',
-                          hintStyle: GoogleFonts.plusJakartaSans(fontSize: 12, color: AppColors.textMuted),
+                          hintStyle: GoogleFonts.plusJakartaSans(
+                            fontSize: 12,
+                            color: AppColors.textMuted,
+                          ),
                           filled: true,
                           fillColor: const Color(0xFFF9FAFB),
-                          contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                          contentPadding: const EdgeInsets.symmetric(
+                            horizontal: 14,
+                            vertical: 12,
+                          ),
                           border: OutlineInputBorder(
                             borderRadius: BorderRadius.circular(14),
-                            borderSide: const BorderSide(color: Color(0xFFEADBCE)),
+                            borderSide: const BorderSide(
+                              color: Color(0xFFEADBCE),
+                            ),
                           ),
                         ),
                       ),
@@ -384,7 +384,10 @@ class _CustomerCartSheetState extends State<CustomerCartSheet> {
                         Flexible(
                           child: Text(
                             'Subtotal (${cart.totalItemsCount} item)',
-                            style: GoogleFonts.plusJakartaSans(fontSize: 12.5, color: AppColors.textMuted),
+                            style: GoogleFonts.plusJakartaSans(
+                              fontSize: 12.5,
+                              color: AppColors.textMuted,
+                            ),
                           ),
                         ),
                         const SizedBox(width: 8),
@@ -393,36 +396,49 @@ class _CustomerCartSheetState extends State<CustomerCartSheet> {
                             fit: BoxFit.scaleDown,
                             alignment: Alignment.centerRight,
                             child: Text(
-                              CurrencyFormatter.formatRupiah(cart.subtotalAmount),
-                              style: GoogleFonts.plusJakartaSans(fontSize: 12.5, fontWeight: FontWeight.w600),
+                              CurrencyFormatter.formatRupiah(
+                                cart.subtotalAmount,
+                              ),
+                              style: GoogleFonts.plusJakartaSans(
+                                fontSize: 12.5,
+                                fontWeight: FontWeight.w600,
+                              ),
                             ),
                           ),
                         ),
                       ],
                     ),
-                    const SizedBox(height: 4),
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      children: [
-                        Flexible(
-                          child: Text(
-                            'PB1 (10%)',
-                            style: GoogleFonts.plusJakartaSans(fontSize: 12.5, color: AppColors.textMuted),
-                          ),
-                        ),
-                        const SizedBox(width: 8),
-                        Flexible(
-                          child: FittedBox(
-                            fit: BoxFit.scaleDown,
-                            alignment: Alignment.centerRight,
+                    if (cart.isTaxEnabled) ...[
+                      const SizedBox(height: 4),
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          Flexible(
                             child: Text(
-                              CurrencyFormatter.formatRupiah(cart.taxAmount),
-                              style: GoogleFonts.plusJakartaSans(fontSize: 12.5, fontWeight: FontWeight.w600),
+                              cart.taxLabel,
+                              style: GoogleFonts.plusJakartaSans(
+                                fontSize: 12.5,
+                                color: AppColors.textMuted,
+                              ),
                             ),
                           ),
-                        ),
-                      ],
-                    ),
+                          const SizedBox(width: 8),
+                          Flexible(
+                            child: FittedBox(
+                              fit: BoxFit.scaleDown,
+                              alignment: Alignment.centerRight,
+                              child: Text(
+                                CurrencyFormatter.formatRupiah(cart.taxAmount),
+                                style: GoogleFonts.plusJakartaSans(
+                                  fontSize: 12.5,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
                     const SizedBox(height: 8),
                     const Divider(height: 1, color: Color(0xFFEADBCE)),
                     const SizedBox(height: 10),
@@ -478,7 +494,10 @@ class _CustomerCartSheetState extends State<CustomerCartSheet> {
                             ? const SizedBox(
                                 width: 22,
                                 height: 22,
-                                child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2),
+                                child: CircularProgressIndicator(
+                                  color: Colors.white,
+                                  strokeWidth: 2,
+                                ),
                               )
                             : Text(
                                 'Kirim Pesanan Sekarang',
@@ -521,74 +540,6 @@ class _CustomerCartSheetState extends State<CustomerCartSheet> {
             color: isSelected ? Colors.white : AppColors.figmaCoffee,
           ),
         ),
-      ),
-    );
-  }
-
-  Widget _buildTableSelector(
-    BuildContext context,
-    CartProvider cart,
-    TableProvider tableProv,
-  ) {
-    final availableTables = tableProv.tables.where((t) => t.isAvailable).toList();
-
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-      decoration: BoxDecoration(
-        color: const Color(0xFFFDFAF7),
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: const Color(0xFFEADBCE)),
-      ),
-      child: Row(
-        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-        children: [
-          Expanded(
-            child: Row(
-              children: [
-                const Icon(Icons.table_restaurant_rounded, size: 20, color: AppColors.figmaCoffee),
-                const SizedBox(width: 8),
-                Flexible(
-                  child: Text(
-                    cart.selectedTable != null
-                        ? "${cart.selectedTable!.tableNumber} (${cart.selectedTable!.area})"
-                        : 'Pilih Nomor Meja:',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: GoogleFonts.plusJakartaSans(
-                      fontSize: 13,
-                      fontWeight: FontWeight.w700,
-                      color: AppColors.textPrimary,
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(width: 8),
-          DropdownButton<String>(
-            value: cart.selectedTable?.id,
-            hint: Text(
-              'Pilih',
-              style: GoogleFonts.plusJakartaSans(fontSize: 12, color: AppColors.textMuted),
-            ),
-            underline: const SizedBox(),
-            items: availableTables.map((t) {
-              return DropdownMenuItem(
-                value: t.id,
-                child: Text(
-                  '${t.tableNumber} (${t.capacity} org)',
-                  style: GoogleFonts.plusJakartaSans(fontSize: 12, fontWeight: FontWeight.w600),
-                ),
-              );
-            }).toList(),
-            onChanged: (id) {
-              if (id != null) {
-                final selected = tableProv.tables.firstWhere((t) => t.id == id);
-                cart.setSelectedTable(selected);
-              }
-            },
-          ),
-        ],
       ),
     );
   }

@@ -1,18 +1,75 @@
 import 'dart:async';
+import 'dart:io';
 import 'package:flutter/foundation.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import '../models/addon_model.dart';
 import '../models/category_model.dart';
 import '../models/product_model.dart';
 import '../models/stock_movement_model.dart';
+import '../services/auth_service.dart';
+import '../services/local_sync_store.dart';
 import '../services/supabase_service.dart';
 
 class MenuProvider extends ChangeNotifier {
+  static const String _favoritesPrefsKey = 'customer_favorite_product_ids';
   final SupabaseService _service = SupabaseService.instance;
 
   List<CategoryModel> _categories = [];
   List<ProductModel> _products = [];
   List<StockMovementModel> _stockMovements = [];
   List<AddonModel>? _addons;
+  final Set<String> _favoriteProductIds = <String>{};
+
+  Set<String> get favoriteProductIds => Set.unmodifiable(_favoriteProductIds);
+
+  bool isFavorite(String productId) => _favoriteProductIds.contains(productId);
+
+  List<ProductModel> get favoriteProducts => _products
+      .where((p) => p.isActive && _favoriteProductIds.contains(p.id))
+      .toList();
+
+  Future<void> _loadFavorites() async {
+    if (!kIsWeb && Platform.environment.containsKey('FLUTTER_TEST')) return;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final saved = prefs.getStringList(_favoritesPrefsKey);
+      if (saved != null) {
+        _favoriteProductIds
+          ..clear()
+          ..addAll(saved);
+      }
+    } catch (_) {
+      // Safe fallback in test/headless environments without SharedPreferences
+    }
+  }
+
+  /// Toggles favorite status for [productId] and persists the set locally.
+  /// Returns `true` when added to favorites, `false` when removed.
+  Future<bool> toggleFavorite(String productId) async {
+    final bool added;
+    if (_favoriteProductIds.contains(productId)) {
+      _favoriteProductIds.remove(productId);
+      added = false;
+    } else {
+      _favoriteProductIds.add(productId);
+      added = true;
+    }
+    notifyListeners();
+
+    if (!kIsWeb && Platform.environment.containsKey('FLUTTER_TEST')) {
+      return added;
+    }
+
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setStringList(
+        _favoritesPrefsKey,
+        _favoriteProductIds.toList(),
+      );
+    } catch (_) {}
+
+    return added;
+  }
 
   List<AddonModel> get _addonStore => _addons ??= [
         const AddonModel(
@@ -86,10 +143,13 @@ class MenuProvider extends ChangeNotifier {
   String? _selectedCategoryId; // null = Semua
   String _searchQuery = '';
   StreamSubscription? _productsSubscription;
+  StreamSubscription? _stockMovementsSubscription;
 
   List<CategoryModel> get categories => _categories;
   List<ProductModel> get products => _products;
   List<StockMovementModel> get stockMovements => _stockMovements;
+  ValueListenable<SyncStatusSnapshot> get syncStatusListenable =>
+      _service.syncStatusListenable;
   List<AddonModel> get addons => List.unmodifiable(_addonStore);
   List<AddonModel> get activeAddons =>
       _addonStore.where((a) => a.isActive).toList();
@@ -121,6 +181,7 @@ class MenuProvider extends ChangeNotifier {
     _isLoading = true;
     notifyListeners();
 
+    await _loadFavorites();
     _categories = await _service.fetchCategories();
     _products = await _service.fetchProducts();
     _stockMovements = await _service.fetchStockMovements();
@@ -131,6 +192,14 @@ class MenuProvider extends ChangeNotifier {
     _productsSubscription?.cancel();
     _productsSubscription = _service.productsStream.listen((updatedList) {
       _products = updatedList;
+      notifyListeners();
+    });
+
+    _stockMovementsSubscription?.cancel();
+    _stockMovementsSubscription = _service.stockMovementsStream.listen((
+      updatedMovements,
+    ) {
+      _stockMovements = updatedMovements;
       notifyListeners();
     });
   }
@@ -147,6 +216,7 @@ class MenuProvider extends ChangeNotifier {
 
   Future<bool> saveProduct(ProductModel product) async {
     final idx = _products.indexWhere((p) => p.id == product.id);
+    final previousStock = idx != -1 ? _products[idx].stock : null;
     if (idx != -1) {
       _products[idx] = product;
     } else {
@@ -155,7 +225,23 @@ class MenuProvider extends ChangeNotifier {
     notifyListeners();
 
     final success = await _service.saveProduct(product);
-    if (success && !_service.isConnected) {
+    if (success &&
+        previousStock != null &&
+        previousStock != product.stock &&
+        product.trackStock) {
+      final actor = AuthService.instance.currentProfile;
+      await _service.stockOpname(
+        productId: product.id,
+        actualPhysicalStock: product.stock,
+        reason: 'Penyesuaian stok via edit produk',
+        currentStock: previousStock,
+        productName: product.name,
+        actorId: actor?.id,
+        actorName: actor?.fullName,
+      );
+      _stockMovements = await _service.fetchStockMovements();
+      notifyListeners();
+    } else if (success && !_service.isConnected) {
       await refreshProducts();
     }
     return success;
@@ -252,6 +338,7 @@ class MenuProvider extends ChangeNotifier {
       notifyListeners();
     }
 
+    final actor = AuthService.instance.currentProfile;
     final success = await _service.restockProduct(
       productId: productId,
       addQuantity: quantity,
@@ -259,6 +346,8 @@ class MenuProvider extends ChangeNotifier {
       notes: notes,
       currentStock: currentStock,
       productName: productName,
+      actorId: actor?.id,
+      actorName: actor?.fullName,
     );
     if (success) {
       _stockMovements = await _service.fetchStockMovements();
@@ -286,12 +375,15 @@ class MenuProvider extends ChangeNotifier {
       notifyListeners();
     }
 
+    final actor = AuthService.instance.currentProfile;
     final success = await _service.stockOpname(
       productId: productId,
       actualPhysicalStock: actualPhysicalStock,
       reason: reason,
       currentStock: currentStock,
       productName: productName,
+      actorId: actor?.id,
+      actorName: actor?.fullName,
     );
     if (success) {
       _stockMovements = await _service.fetchStockMovements();
@@ -301,15 +393,25 @@ class MenuProvider extends ChangeNotifier {
   }
 
   Future<void> refreshProducts() async {
+    await _service.syncPendingData();
     _categories = await _service.fetchCategories();
     _products = await _service.fetchProducts();
     _stockMovements = await _service.fetchStockMovements();
     notifyListeners();
   }
 
+  Future<int> syncPendingNow() async {
+    final count = await _service.syncPendingData();
+    _products = await _service.fetchProducts();
+    _stockMovements = await _service.fetchStockMovements();
+    notifyListeners();
+    return count;
+  }
+
   @override
   void dispose() {
     _productsSubscription?.cancel();
+    _stockMovementsSubscription?.cancel();
     super.dispose();
   }
 }

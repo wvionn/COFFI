@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:provider/provider.dart';
 import '../../core/constants/app_colors.dart';
+import '../../core/constants/order_status.dart';
 import '../../core/utils/currency_formatter.dart';
 import '../../models/order_model.dart';
 import '../../providers/order_provider.dart';
@@ -267,16 +268,26 @@ class _KasirOrdersTrackingScreenState extends State<KasirOrdersTrackingScreen> {
                             ),
                             const SizedBox(height: 12),
 
-                            // Customer Name & Order Type Badge
+                            // Customer Name, Queue Number & Order Type Badge
                             Row(
                               children: [
                                 Container(
-                                  padding: const EdgeInsets.all(6),
-                                  decoration: BoxDecoration(
-                                    color: AppColors.activePillCream,
-                                    borderRadius: BorderRadius.circular(8),
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 10,
+                                    vertical: 7,
                                   ),
-                                  child: const Icon(Icons.person_rounded, size: 18, color: AppColors.espressoDark),
+                                  decoration: BoxDecoration(
+                                    color: AppColors.figmaCoffee,
+                                    borderRadius: BorderRadius.circular(10),
+                                  ),
+                                  child: Text(
+                                    order.displayQueueNumber,
+                                    style: GoogleFonts.plusJakartaSans(
+                                      fontSize: 14,
+                                      fontWeight: FontWeight.w900,
+                                      color: Colors.white,
+                                    ),
+                                  ),
                                 ),
                                 const SizedBox(width: 10),
                                 Expanded(
@@ -285,19 +296,22 @@ class _KasirOrdersTrackingScreenState extends State<KasirOrdersTrackingScreen> {
                                     children: [
                                       Text(
                                         'Atas Nama: Kak ${order.customerName?.isNotEmpty == true ? order.customerName : "Pelanggan"}',
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
                                         style: GoogleFonts.plusJakartaSans(
                                           fontSize: 15,
                                           fontWeight: FontWeight.w900,
                                           color: AppColors.espressoDark,
                                         ),
                                       ),
+                                      const SizedBox(height: 2),
                                       Wrap(
                                         crossAxisAlignment: WrapCrossAlignment.center,
-                                        spacing: 4,
+                                        spacing: 6,
                                         runSpacing: 4,
                                         children: [
                                           Text(
-                                            '#${order.invoiceNumber} •',
+                                            order.invoiceNumber,
                                             style: GoogleFonts.plusJakartaSans(
                                               fontSize: 11,
                                               color: AppColors.textMuted,
@@ -305,23 +319,32 @@ class _KasirOrdersTrackingScreenState extends State<KasirOrdersTrackingScreen> {
                                             ),
                                           ),
                                           Container(
-                                            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+                                            padding: const EdgeInsets.symmetric(
+                                              horizontal: 7,
+                                              vertical: 2,
+                                            ),
                                             decoration: BoxDecoration(
                                               color: order.isDelivery
                                                   ? const Color(0xFFE0F2FE)
-                                                  : (order.isDineIn ? const Color(0xFFFEF3C7) : const Color(0xFFF3E8FF)),
-                                              borderRadius: BorderRadius.circular(4),
+                                                  : (order.isDineIn
+                                                      ? const Color(0xFFFEF3C7)
+                                                      : const Color(0xFFF3E8FF)),
+                                              borderRadius: BorderRadius.circular(6),
                                             ),
                                             child: Text(
                                               order.isDelivery
-                                                  ? '🛵 DELIVERY'
-                                                  : (order.isDineIn ? '🍽️ MEJA ${order.tableNumber ?? "-"}' : '🛍️ TAKEAWAY'),
+                                                  ? '🛵 Delivery'
+                                                  : (order.isDineIn
+                                                      ? '🍽️ Dine In'
+                                                      : '🛍️ Take Away'),
                                               style: GoogleFonts.plusJakartaSans(
-                                                fontSize: 10,
+                                                fontSize: 10.5,
                                                 fontWeight: FontWeight.w800,
                                                 color: order.isDelivery
                                                     ? const Color(0xFF0369A1)
-                                                    : (order.isDineIn ? const Color(0xFFB45309) : const Color(0xFF7E22CE)),
+                                                    : (order.isDineIn
+                                                        ? const Color(0xFFB45309)
+                                                        : const Color(0xFF7E22CE)),
                                               ),
                                             ),
                                           ),
@@ -330,6 +353,7 @@ class _KasirOrdersTrackingScreenState extends State<KasirOrdersTrackingScreen> {
                                     ],
                                   ),
                                 ),
+                                const SizedBox(width: 8),
                                 Text(
                                   CurrencyFormatter.format(order.totalAmount),
                                   style: GoogleFonts.plusJakartaSans(
@@ -393,48 +417,48 @@ class _KasirOrdersTrackingScreenState extends State<KasirOrdersTrackingScreen> {
                                             borderRadius: BorderRadius.circular(12),
                                           ),
                                         ),
-                                        onPressed: isUpdating
-                                            ? null
-                                            : () => _handleStatusUpdate(
-                                                  orderProvider,
-                                                  order,
-                                                  'pending',
-                                                  'Pesanan Kak ${order.customerName ?? "Pelanggan"} divalidasi & masuk ke Dapur!',
-                                                  AppColors.matchaGreen,
-                                                ),
-                                        icon: const Icon(Icons.check_circle_rounded, size: 18),
-                                        label: Text(
-                                          'Terima & Masuk Dapur',
-                                          style: GoogleFonts.plusJakartaSans(
-                                            fontSize: 13,
-                                            fontWeight: FontWeight.w800,
+                                          onPressed: isUpdating
+                                              ? null
+                                              : () => _handleStatusUpdate(
+                                                    orderProvider,
+                                                    order,
+                                                    OrderStatuses.pending,
+                                                    'Pesanan Kak ${order.customerName ?? "Pelanggan"} divalidasi & masuk ke Dapur!',
+                                                    AppColors.matchaGreen,
+                                                  ),
+                                          icon: const Icon(Icons.check_circle_rounded, size: 18),
+                                          label: Text(
+                                            'Terima & Masuk Dapur',
+                                            style: GoogleFonts.plusJakartaSans(
+                                              fontSize: 13,
+                                              fontWeight: FontWeight.w800,
+                                            ),
                                           ),
                                         ),
                                       ),
                                     ),
-                                  ),
-                                  const SizedBox(width: 8),
-                                  Expanded(
-                                    flex: 1,
-                                    child: SizedBox(
-                                      height: 44,
-                                      child: OutlinedButton(
-                                        style: OutlinedButton.styleFrom(
-                                          foregroundColor: AppColors.berryRed,
-                                          side: const BorderSide(color: AppColors.berryRed),
-                                          shape: RoundedRectangleBorder(
-                                            borderRadius: BorderRadius.circular(12),
+                                    const SizedBox(width: 8),
+                                    Expanded(
+                                      flex: 1,
+                                      child: SizedBox(
+                                        height: 44,
+                                        child: OutlinedButton(
+                                          style: OutlinedButton.styleFrom(
+                                            foregroundColor: AppColors.berryRed,
+                                            side: const BorderSide(color: AppColors.berryRed),
+                                            shape: RoundedRectangleBorder(
+                                              borderRadius: BorderRadius.circular(12),
+                                            ),
                                           ),
-                                        ),
-                                        onPressed: isUpdating
-                                            ? null
-                                            : () => _handleStatusUpdate(
-                                                  orderProvider,
-                                                  order,
-                                                  'dibatalkan',
-                                                  'Pesanan telah dibatalkan.',
-                                                  AppColors.berryRed,
-                                                ),
+                                          onPressed: isUpdating
+                                              ? null
+                                              : () => _handleStatusUpdate(
+                                                    orderProvider,
+                                                    order,
+                                                    OrderStatuses.cancelled,
+                                                    'Pesanan telah dibatalkan.',
+                                                    AppColors.berryRed,
+                                                  ),
                                         child: Text(
                                           'Tolak',
                                           style: GoogleFonts.plusJakartaSans(
@@ -471,7 +495,7 @@ class _KasirOrdersTrackingScreenState extends State<KasirOrdersTrackingScreen> {
                                             _handleStatusUpdate(
                                               orderProvider,
                                               order,
-                                              'dikirim',
+                                              OrderStatuses.delivering,
                                               'Pesanan Kak ${order.customerName ?? "Pelanggan"} sedang diantar kurir!',
                                               AppColors.coldBrewBlue,
                                             );
@@ -479,7 +503,7 @@ class _KasirOrdersTrackingScreenState extends State<KasirOrdersTrackingScreen> {
                                             _handleStatusUpdate(
                                               orderProvider,
                                               order,
-                                              'selesai',
+                                              OrderStatuses.completed,
                                               'Pesanan Kak ${order.customerName ?? "Pelanggan"} selesai & diserahkan!',
                                               AppColors.matchaGreen,
                                             );
@@ -517,7 +541,7 @@ class _KasirOrdersTrackingScreenState extends State<KasirOrdersTrackingScreen> {
                                       : () => _handleStatusUpdate(
                                             orderProvider,
                                             order,
-                                            'selesai',
+                                            OrderStatuses.completed,
                                             'Pesanan Kak ${order.customerName ?? "Pelanggan"} berhasil sampai ke pelanggan!',
                                             AppColors.matchaGreen,
                                           ),
