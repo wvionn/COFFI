@@ -6,6 +6,7 @@ import '../../../core/utils/currency_formatter.dart';
 import '../../../models/product_model.dart';
 import '../../../models/stock_movement_model.dart';
 import '../../../services/local_sync_store.dart';
+import 'pending_sync_banner.dart';
 
 class AdminStockMutationReportView extends StatelessWidget {
   final List<StockMovementModel> movements;
@@ -52,9 +53,12 @@ class AdminStockMutationReportView extends StatelessWidget {
     return '$dayMonth ${target.year}';
   }
 
-  String _resolveUnit(StockMovementModel movement, Map<String, ProductModel> map) {
+  String _resolveUnit(
+    StockMovementModel movement,
+    Map<String, ProductModel> map,
+  ) {
     final product = map[movement.productId];
-    return product?.displayUnit ?? 'cup';
+    return product?.displayUnit ?? 'pcs';
   }
 
   String _resolveProductName(
@@ -111,7 +115,8 @@ class AdminStockMutationReportView extends StatelessWidget {
       typeLabel = 'STOK KELUAR (OUT)';
     } else {
       final sign = m.quantity >= 0 ? '+' : '-';
-      deltaText = '$sign${CurrencyFormatter.formatNumber(m.quantity.abs())} $unit';
+      deltaText =
+          '$sign${CurrencyFormatter.formatNumber(m.quantity.abs())} $unit';
       deltaColor = const Color(0xFFB45309);
       typeLabel = 'PENYESUAIAN (ADJ)';
     }
@@ -190,7 +195,11 @@ class AdminStockMutationReportView extends StatelessWidget {
                 ),
                 child: Column(
                   children: [
-                    _detailRow('Tipe Mutasi', typeLabel, valueColor: deltaColor),
+                    _detailRow(
+                      'Tipe Mutasi',
+                      typeLabel,
+                      valueColor: deltaColor,
+                    ),
                     const SizedBox(height: 8),
                     _detailRow(
                       'Stok Sebelum',
@@ -324,7 +333,11 @@ class AdminStockMutationReportView extends StatelessWidget {
 
     final List<({DateTime day, List<StockMovementModel> items})> groups = [];
     for (final m in sorted) {
-      final day = DateTime(m.createdAt.year, m.createdAt.month, m.createdAt.day);
+      final day = DateTime(
+        m.createdAt.year,
+        m.createdAt.month,
+        m.createdAt.day,
+      );
       if (groups.isEmpty || groups.last.day != day) {
         groups.add((day: day, items: [m]));
       } else {
@@ -346,52 +359,9 @@ class AdminStockMutationReportView extends StatelessWidget {
             const SizedBox(height: 12),
           ],
           if (syncStatus != null && syncStatus!.hasPending) ...[
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-              decoration: BoxDecoration(
-                color: const Color(0xFFFFFBEB),
-                borderRadius: BorderRadius.circular(14),
-                border: Border.all(color: const Color(0xFFFDE68A)),
-              ),
-              child: Row(
-                children: [
-                  const Icon(
-                    Icons.cloud_upload_outlined,
-                    size: 18,
-                    color: Color(0xFFD97706),
-                  ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Text(
-                      '${syncStatus!.totalPending} data offline menunggu sync ke server',
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: GoogleFonts.plusJakartaSans(
-                        fontSize: 11.5,
-                        fontWeight: FontWeight.w700,
-                        color: const Color(0xFF92400E),
-                      ),
-                    ),
-                  ),
-                  if (onSyncNow != null)
-                    TextButton(
-                      onPressed: syncStatus!.isSyncing ? null : onSyncNow,
-                      style: TextButton.styleFrom(
-                        padding: const EdgeInsets.symmetric(horizontal: 8),
-                        minimumSize: Size.zero,
-                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                      ),
-                      child: Text(
-                        syncStatus!.isSyncing ? 'Sync...' : 'Sync',
-                        style: GoogleFonts.plusJakartaSans(
-                          fontSize: 12,
-                          fontWeight: FontWeight.w800,
-                          color: const Color(0xFF4A2E21),
-                        ),
-                      ),
-                    ),
-                ],
-              ),
+            PendingSyncBanner(
+              syncStatus: syncStatus!,
+              onSyncNow: onSyncNow != null ? () => onSyncNow!() : null,
             ),
             const SizedBox(height: 12),
           ],
@@ -686,20 +656,23 @@ class AdminStockMutationReportView extends StatelessWidget {
       badgeLabel = 'IN';
       badgeBg = const Color(0xFFDCFCE7);
       badgeFg = const Color(0xFF16A34A);
-      qtyText = '+${CurrencyFormatter.formatNumber(movement.quantity.abs())} $unit';
+      qtyText =
+          '+${CurrencyFormatter.formatNumber(movement.quantity.abs())} $unit';
       qtyColor = const Color(0xFF16A34A);
     } else if (movement.isOut) {
       badgeLabel = 'OUT';
       badgeBg = const Color(0xFFFEE2E2);
       badgeFg = const Color(0xFFDC2626);
-      qtyText = '-${CurrencyFormatter.formatNumber(movement.quantity.abs())} $unit';
+      qtyText =
+          '-${CurrencyFormatter.formatNumber(movement.quantity.abs())} $unit';
       qtyColor = const Color(0xFFDC2626);
     } else {
       badgeLabel = 'ADJ';
       badgeBg = const Color(0xFFFEF3C7);
       badgeFg = const Color(0xFFB45309);
       final sign = movement.quantity >= 0 ? '+' : '-';
-      qtyText = '$sign${CurrencyFormatter.formatNumber(movement.quantity.abs())} $unit';
+      qtyText =
+          '$sign${CurrencyFormatter.formatNumber(movement.quantity.abs())} $unit';
       qtyColor = const Color(0xFFC27803);
     }
 

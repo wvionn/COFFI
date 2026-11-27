@@ -723,12 +723,12 @@ class _AdminReportsTabState extends State<AdminReportsTab> {
     final filteredShifts = shiftQuery.isEmpty
         ? allShifts
         : allShifts
-            .where(
-              (s) =>
-                  s.cashierName.toLowerCase().contains(shiftQuery) ||
-                  s.shiftLabel.toLowerCase().contains(shiftQuery),
-            )
-            .toList();
+              .where(
+                (s) =>
+                    s.cashierName.toLowerCase().contains(shiftQuery) ||
+                    s.shiftLabel.toLowerCase().contains(shiftQuery),
+              )
+              .toList();
 
     final mutationQuery = _mutationSearchController.text.trim().toLowerCase();
     final productNameById = <String, String>{
@@ -746,8 +746,7 @@ class _AdminReportsTabState extends State<AdminReportsTab> {
             (m.notes?.toLowerCase().contains(mutationQuery) ?? false);
       }
       return true;
-    }).toList()
-      ..sort((a, b) => b.createdAt.compareTo(a.createdAt));
+    }).toList()..sort((a, b) => b.createdAt.compareTo(a.createdAt));
 
     final dateRange = dashboard.getEffectiveDateRange();
     final dateFmt = DateFormat('dd/MM/yyyy');
@@ -811,8 +810,7 @@ class _AdminReportsTabState extends State<AdminReportsTab> {
     required String dateRangeText,
   }) {
     final isLaporan = _activeSection == _ReportSection.laporan;
-    final headerTitle =
-        isLaporan ? 'Laporan Penjualan' : 'Laporan Mutasi Stok';
+    final headerTitle = isLaporan ? 'Laporan Penjualan' : 'Laporan Mutasi Stok';
     final headerSubtitle = isLaporan
         ? 'Analitik & Ringkasan Shift'
         : 'Audit Pergerakan Barang';
@@ -820,9 +818,7 @@ class _AdminReportsTabState extends State<AdminReportsTab> {
     return Container(
       decoration: const BoxDecoration(
         color: Colors.white,
-        border: Border(
-          bottom: BorderSide(color: Color(0xFFEFE6DC), width: 1),
-        ),
+        border: Border(bottom: BorderSide(color: Color(0xFFEFE6DC), width: 1)),
       ),
       child: SafeArea(
         bottom: false,
@@ -887,9 +883,7 @@ class _AdminReportsTabState extends State<AdminReportsTab> {
                         height: 42,
                         decoration: BoxDecoration(
                           borderRadius: BorderRadius.circular(12),
-                          border: Border.all(
-                            color: const Color(0xFFEFE5DB),
-                          ),
+                          border: Border.all(color: const Color(0xFFEFE5DB)),
                         ),
                         child: const Icon(
                           Icons.menu_rounded,
@@ -1000,18 +994,18 @@ class _AdminReportsTabState extends State<AdminReportsTab> {
                             ),
                             suffixIcon:
                                 _mutationSearchController.text.isNotEmpty
-                                    ? IconButton(
-                                        icon: const Icon(
-                                          Icons.close_rounded,
-                                          size: 18,
-                                          color: Color(0xFFA88D7B),
-                                        ),
-                                        onPressed: () {
-                                          _mutationSearchController.clear();
-                                          setState(() {});
-                                        },
-                                      )
-                                    : null,
+                                ? IconButton(
+                                    icon: const Icon(
+                                      Icons.close_rounded,
+                                      size: 18,
+                                      color: Color(0xFFA88D7B),
+                                    ),
+                                    onPressed: () {
+                                      _mutationSearchController.clear();
+                                      setState(() {});
+                                    },
+                                  )
+                                : null,
                             hintText: 'Cari item...',
                             hintStyle: GoogleFonts.plusJakartaSans(
                               fontSize: 13.5,
@@ -1028,8 +1022,8 @@ class _AdminReportsTabState extends State<AdminReportsTab> {
                     ),
                     const SizedBox(width: 10),
                     Material(
-                      color: (_showMutationFilter ||
-                              _mutationTypeFilter != null)
+                      color:
+                          (_showMutationFilter || _mutationTypeFilter != null)
                           ? const Color(0xFF4A2E21)
                           : const Color(0xFFFCF8F4),
                       borderRadius: BorderRadius.circular(16),
@@ -1044,7 +1038,8 @@ class _AdminReportsTabState extends State<AdminReportsTab> {
                           decoration: BoxDecoration(
                             borderRadius: BorderRadius.circular(16),
                             border: Border.all(
-                              color: (_showMutationFilter ||
+                              color:
+                                  (_showMutationFilter ||
                                       _mutationTypeFilter != null)
                                   ? const Color(0xFF4A2E21)
                                   : const Color(0xFFEFE5DB),
@@ -1053,7 +1048,8 @@ class _AdminReportsTabState extends State<AdminReportsTab> {
                           child: Icon(
                             Icons.tune_rounded,
                             size: 20,
-                            color: (_showMutationFilter ||
+                            color:
+                                (_showMutationFilter ||
                                     _mutationTypeFilter != null)
                                 ? Colors.white
                                 : const Color(0xFF4A2E21),
@@ -1175,7 +1171,7 @@ class _AdminReportsTabState extends State<AdminReportsTab> {
 
     return RefreshIndicator(
       color: const Color(0xFF4A2E21),
-      onRefresh: () => orderProvider.init(),
+      onRefresh: () => orderProvider.refreshOrders(),
       child: ListView(
         physics: const AlwaysScrollableScrollPhysics(),
         padding: const EdgeInsets.fromLTRB(16, 16, 16, 30),
@@ -1376,7 +1372,10 @@ class _AdminReportsTabState extends State<AdminReportsTab> {
               onTap: () => _showAllShiftsModal(context, dashboard, allShifts),
               child: Container(
                 width: double.infinity,
-                padding: const EdgeInsets.symmetric(vertical: 14),
+                padding: const EdgeInsets.symmetric(
+                  vertical: 14,
+                  horizontal: 12,
+                ),
                 decoration: BoxDecoration(
                   borderRadius: BorderRadius.circular(18),
                   border: Border.all(color: const Color(0xFFEFE5DB)),
@@ -1391,12 +1390,16 @@ class _AdminReportsTabState extends State<AdminReportsTab> {
                 child: Row(
                   mainAxisAlignment: MainAxisAlignment.center,
                   children: [
-                    Text(
-                      'Lihat Semua Ringkasan Shift',
-                      style: GoogleFonts.plusJakartaSans(
-                        fontSize: 13.5,
-                        fontWeight: FontWeight.w700,
-                        color: const Color(0xFF4A2E21),
+                    Flexible(
+                      child: Text(
+                        'Lihat Semua Ringkasan Shift',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: GoogleFonts.plusJakartaSans(
+                          fontSize: 13.5,
+                          fontWeight: FontWeight.w700,
+                          color: const Color(0xFF4A2E21),
+                        ),
                       ),
                     ),
                     const SizedBox(width: 4),
@@ -1807,10 +1810,11 @@ class _AdminReportsTabState extends State<AdminReportsTab> {
               final Color barBg = idx == 0
                   ? const Color(0xFF5A3929)
                   : (idx == 1
-                      ? const Color(0xFFB89379)
-                      : const Color(0xFFFAF6F0));
-              final Color? barBorder =
-                  idx >= 2 ? const Color(0xFFCBB4A4) : null;
+                        ? const Color(0xFFB89379)
+                        : const Color(0xFFFAF6F0));
+              final Color? barBorder = idx >= 2
+                  ? const Color(0xFFCBB4A4)
+                  : null;
 
               return Padding(
                 padding: EdgeInsets.only(

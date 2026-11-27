@@ -965,7 +965,7 @@ class _AdminHistoryTabState extends State<AdminHistoryTab> {
               visibleLimit: _visibleLimit,
               lastUpdateTime: lastUpdateTime,
               onRefresh: () async {
-                await orderProvider.init();
+                await orderProvider.refreshOrders();
                 if (mounted) {
                   setState(() => _lastUpdated = DateTime.now());
                 }
@@ -974,7 +974,7 @@ class _AdminHistoryTabState extends State<AdminHistoryTab> {
                 if (filteredOrders.length > _visibleLimit) {
                   setState(() => _visibleLimit += 10);
                 } else {
-                  await orderProvider.init();
+                  await orderProvider.refreshOrders();
                   if (mounted) {
                     setState(() => _lastUpdated = DateTime.now());
                     ScaffoldMessenger.of(context).showSnackBar(

@@ -9,6 +9,7 @@ import '../../../models/stock_movement_model.dart';
 import '../../../providers/menu_provider.dart';
 import '../../../services/local_sync_store.dart';
 import '../widgets/admin_header.dart';
+import '../widgets/pending_sync_banner.dart';
 
 enum _StockSection { inventaris, riwayat }
 
@@ -205,8 +206,8 @@ class _AdminStockTabState extends State<AdminStockTab> {
                               qtyController.text = preset.toString();
                               costController.text =
                                   CurrencyFormatter.formatNumber(
-                                product.costPrice * preset,
-                              );
+                                    product.costPrice * preset,
+                                  );
                               setModalState(() {});
                             },
                             child: Container(
@@ -321,9 +322,10 @@ class _AdminStockTabState extends State<AdminStockTab> {
                               onPressed: () async {
                                 final qty =
                                     int.tryParse(qtyController.text.trim()) ??
-                                        0;
-                                final cost =
-                                    CurrencyFormatter.parse(costController.text);
+                                    0;
+                                final cost = CurrencyFormatter.parse(
+                                  costController.text,
+                                );
                                 if (qty <= 0) {
                                   ScaffoldMessenger.of(context).showSnackBar(
                                     const SnackBar(
@@ -336,20 +338,28 @@ class _AdminStockTabState extends State<AdminStockTab> {
                                   return;
                                 }
                                 Navigator.pop(ctx);
-                                await menu.restockProduct(
+                                final ok = await menu.restockProduct(
                                   productId: product.id,
                                   quantity: qty,
                                   buyCost: cost,
                                   notes: notesController.text.trim(),
                                 );
                                 if (mounted) {
+                                  final latestProd = menu.products.firstWhere(
+                                    (p) => p.id == product.id,
+                                    orElse: () => product,
+                                  );
                                   setState(() => _lastUpdated = DateTime.now());
                                   ScaffoldMessenger.of(context).showSnackBar(
                                     SnackBar(
                                       content: Text(
-                                        'Stok "${product.name}" berhasil ditambah +$qty ${product.displayUnit}!',
+                                        ok
+                                            ? 'Stok "${product.name}" berhasil ditambah +$qty ${latestProd.displayUnit}!'
+                                            : 'Gagal menambahkan stok "${product.name}".',
                                       ),
-                                      backgroundColor: const Color(0xFF16A34A),
+                                      backgroundColor: ok
+                                          ? const Color(0xFF16A34A)
+                                          : AppColors.berryRed,
                                     ),
                                   );
                                 }
@@ -385,7 +395,9 @@ class _AdminStockTabState extends State<AdminStockTab> {
     final actualController = TextEditingController(
       text: product.stock.toString(),
     );
-    final reasonController = TextEditingController(text: 'Koreksi fisik harian');
+    final reasonController = TextEditingController(
+      text: 'Koreksi fisik harian',
+    );
 
     showModalBottomSheet(
       context: context,
@@ -464,8 +476,8 @@ class _AdminStockTabState extends State<AdminStockTab> {
                         color: diff < 0
                             ? const Color(0xFFDC2626)
                             : (diff > 0
-                                ? const Color(0xFF16A34A)
-                                : const Color(0xFF8C7262)),
+                                  ? const Color(0xFF16A34A)
+                                  : const Color(0xFF8C7262)),
                       ),
                     ),
                     const SizedBox(height: 12),
@@ -491,11 +503,10 @@ class _AdminStockTabState extends State<AdminStockTab> {
                           ),
                         ),
                         onPressed: () async {
-                          final finalActual = (int.tryParse(
-                                    actualController.text.trim(),
-                                  ) ??
-                                  product.stock)
-                              .clamp(0, 999999);
+                          final finalActual =
+                              (int.tryParse(actualController.text.trim()) ??
+                                      product.stock)
+                                  .clamp(0, 999999);
                           Navigator.pop(ctx);
                           await menu.stockOpname(
                             productId: product.id,
@@ -680,13 +691,13 @@ class _AdminStockTabState extends State<AdminStockTab> {
                     final deltaText = mov.isOut
                         ? '-${mov.quantity.abs()}'
                         : (mov.quantity >= 0
-                            ? '+${mov.quantity}'
-                            : '${mov.quantity}');
+                              ? '+${mov.quantity}'
+                              : '${mov.quantity}');
                     final deltaColor = mov.isIn
                         ? const Color(0xFF16A34A)
                         : (mov.isOut
-                            ? const Color(0xFFDC2626)
-                            : const Color(0xFFB45309));
+                              ? const Color(0xFFDC2626)
+                              : const Color(0xFFB45309));
                     return Padding(
                       padding: const EdgeInsets.only(bottom: 8),
                       child: Container(
@@ -914,8 +925,7 @@ class _AdminStockTabState extends State<AdminStockTab> {
             (m.notes?.toLowerCase().contains(query) ?? false);
       }
       return true;
-    }).toList()
-      ..sort((a, b) => b.createdAt.compareTo(a.createdAt));
+    }).toList()..sort((a, b) => b.createdAt.compareTo(a.createdAt));
 
     return Scaffold(
       backgroundColor: const Color(0xFFFAF6F0),
@@ -1387,11 +1397,7 @@ class _AdminStockTabState extends State<AdminStockTab> {
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            const Icon(
-              Icons.close_rounded,
-              size: 13,
-              color: Color(0xFFDC2626),
-            ),
+            const Icon(Icons.close_rounded, size: 13, color: Color(0xFFDC2626)),
             const SizedBox(width: 4),
             Text(
               'HABIS',
@@ -1480,9 +1486,7 @@ class _AdminStockTabState extends State<AdminStockTab> {
         color: Colors.white,
         borderRadius: BorderRadius.circular(22),
         border: Border.all(
-          color: isLow
-              ? const Color(0xFFF6D5D5)
-              : const Color(0xFFF0E6DC),
+          color: isLow ? const Color(0xFFF6D5D5) : const Color(0xFFF0E6DC),
           width: isLow ? 1.3 : 1,
         ),
         boxShadow: [
@@ -1626,48 +1630,10 @@ class _AdminStockTabState extends State<AdminStockTab> {
         ValueListenableBuilder<SyncStatusSnapshot>(
           valueListenable: context.read<MenuProvider>().syncStatusListenable,
           builder: (context, syncSnap, _) {
-            if (!syncSnap.hasPending) return const SizedBox.shrink();
-            return Container(
+            return PendingSyncBanner(
+              syncStatus: syncSnap,
               margin: const EdgeInsets.only(bottom: 12),
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-              decoration: BoxDecoration(
-                color: const Color(0xFFFFFBEB),
-                borderRadius: BorderRadius.circular(14),
-                border: Border.all(color: const Color(0xFFFDE68A)),
-              ),
-              child: Row(
-                children: [
-                  const Icon(
-                    Icons.cloud_upload_outlined,
-                    size: 18,
-                    color: Color(0xFFD97706),
-                  ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Text(
-                      '${syncSnap.totalPending} mutasi/stok menunggu sinkronisasi ke cloud',
-                      style: GoogleFonts.plusJakartaSans(
-                        fontSize: 11.5,
-                        fontWeight: FontWeight.w700,
-                        color: const Color(0xFF92400E),
-                      ),
-                    ),
-                  ),
-                  TextButton(
-                    onPressed: syncSnap.isSyncing
-                        ? null
-                        : () => context.read<MenuProvider>().syncPendingNow(),
-                    child: Text(
-                      syncSnap.isSyncing ? 'Sync...' : 'Sync',
-                      style: GoogleFonts.plusJakartaSans(
-                        fontSize: 12,
-                        fontWeight: FontWeight.w800,
-                        color: const Color(0xFF4A2E21),
-                      ),
-                    ),
-                  ),
-                ],
-              ),
+              onSyncNow: () => context.read<MenuProvider>().syncPendingNow(),
             );
           },
         ),
@@ -1734,29 +1700,25 @@ class _AdminStockTabState extends State<AdminStockTab> {
             final isOut = mov.isOut;
             final resolvedProductName =
                 (mov.productName.trim().isNotEmpty &&
-                        mov.productName.trim().toLowerCase() != 'produk')
-                    ? mov.productName.trim()
-                    : (context
-                            .read<MenuProvider>()
-                            .products
-                            .where((p) => p.id == mov.productId)
-                            .map((p) => p.name)
-                            .firstOrNull ??
-                        'Produk');
+                    mov.productName.trim().toLowerCase() != 'produk')
+                ? mov.productName.trim()
+                : (context
+                          .read<MenuProvider>()
+                          .products
+                          .where((p) => p.id == mov.productId)
+                          .map((p) => p.name)
+                          .firstOrNull ??
+                      'Produk');
             final actorLabel =
                 (mov.actorName != null && mov.actorName!.trim().isNotEmpty)
-                    ? ' • ${mov.actorName!.trim()}'
-                    : '';
+                ? ' • ${mov.actorName!.trim()}'
+                : '';
             final iconBg = isIn
                 ? const Color(0xFFECFDF5)
-                : (isOut
-                    ? const Color(0xFFFEF2F2)
-                    : const Color(0xFFFFFBEB));
+                : (isOut ? const Color(0xFFFEF2F2) : const Color(0xFFFFFBEB));
             final accent = isIn
                 ? const Color(0xFF16A34A)
-                : (isOut
-                    ? const Color(0xFFDC2626)
-                    : const Color(0xFFB45309));
+                : (isOut ? const Color(0xFFDC2626) : const Color(0xFFB45309));
             final deltaLabel = isOut
                 ? '-${mov.quantity.abs()}'
                 : (mov.quantity >= 0 ? '+${mov.quantity}' : '${mov.quantity}');
@@ -1790,8 +1752,8 @@ class _AdminStockTabState extends State<AdminStockTab> {
                         isIn
                             ? Icons.arrow_downward_rounded
                             : (isOut
-                                ? Icons.arrow_upward_rounded
-                                : Icons.tune_rounded),
+                                  ? Icons.arrow_upward_rounded
+                                  : Icons.tune_rounded),
                         color: accent,
                         size: 20,
                       ),

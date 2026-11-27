@@ -119,8 +119,11 @@ class AdminDashboardTab extends StatelessWidget {
       final buckets = List<double>.filled(7, 0.0);
       final days = List.generate(
         7,
-        (i) => DateTime(now.year, now.month, now.day)
-            .subtract(Duration(days: 6 - i)),
+        (i) => DateTime(
+          now.year,
+          now.month,
+          now.day,
+        ).subtract(Duration(days: 6 - i)),
       );
 
       for (final d in days) {
@@ -201,7 +204,8 @@ class AdminDashboardTab extends StatelessWidget {
   }
 
   String _resolveUnit(String productName, String categoryName) {
-    final combined = '${productName.toLowerCase()} ${categoryName.toLowerCase()}';
+    final combined =
+        '${productName.toLowerCase()} ${categoryName.toLowerCase()}';
     const pcsKeywords = [
       'pastry',
       'food',
@@ -472,7 +476,7 @@ class AdminDashboardTab extends StatelessWidget {
               onRefresh: () async {
                 await Future.wait([
                   menu.refreshProducts(),
-                  orderProvider.init(),
+                  orderProvider.refreshOrders(),
                 ]);
               },
               child: SingleChildScrollView(
@@ -499,8 +503,9 @@ class AdminDashboardTab extends StatelessWidget {
                         Expanded(
                           child: _buildTransactionCard(
                             count: filteredOrders.length,
-                            subtitle:
-                                _transactionSubtitle(dashboard.selectedPeriod),
+                            subtitle: _transactionSubtitle(
+                              dashboard.selectedPeriod,
+                            ),
                             onTap: () => onTabNavigate(3),
                           ),
                         ),
@@ -576,11 +581,7 @@ class AdminDashboardTab extends StatelessWidget {
     return Container(
       decoration: BoxDecoration(
         gradient: const LinearGradient(
-          colors: [
-            Color(0xFF5A3726),
-            Color(0xFF42271B),
-            Color(0xFF2F1B12),
-          ],
+          colors: [Color(0xFF5A3726), Color(0xFF42271B), Color(0xFF2F1B12)],
           begin: Alignment.topLeft,
           end: Alignment.bottomRight,
         ),
@@ -641,7 +642,9 @@ class AdminDashboardTab extends StatelessWidget {
                               color: const Color(0xFFE7C29B).withOpacity(0.2),
                               borderRadius: BorderRadius.circular(11),
                               border: Border.all(
-                                color: const Color(0xFFE7C29B).withOpacity(0.35),
+                                color: const Color(
+                                  0xFFE7C29B,
+                                ).withOpacity(0.35),
                               ),
                             ),
                             child: const Icon(
@@ -882,10 +885,12 @@ class AdminDashboardTab extends StatelessWidget {
     final hasWarning = lowStockCount > 0;
     const warningGold = Color(0xFFC5A200);
     final accentColor = hasWarning ? warningGold : AppColors.figmaReadyGreen;
-    final bgColor =
-        hasWarning ? const Color(0xFFFFF8F5) : const Color(0xFFF5FCF8);
-    final borderColor =
-        hasWarning ? const Color(0xFFEAE3B0) : const Color(0xFFC5EFDC);
+    final bgColor = hasWarning
+        ? const Color(0xFFFFF8F5)
+        : const Color(0xFFF5FCF8);
+    final borderColor = hasWarning
+        ? const Color(0xFFEAE3B0)
+        : const Color(0xFFC5EFDC);
 
     return Container(
       decoration: BoxDecoration(
@@ -1112,18 +1117,13 @@ class AdminDashboardTab extends StatelessWidget {
                     show: true,
                     drawVerticalLine: false,
                     horizontalInterval: interval,
-                    getDrawingHorizontalLine: (_) => const FlLine(
-                      color: Color(0xFFF1E8DF),
-                      strokeWidth: 1,
-                    ),
+                    getDrawingHorizontalLine: (_) =>
+                        const FlLine(color: Color(0xFFF1E8DF), strokeWidth: 1),
                   ),
                   borderData: FlBorderData(
                     show: true,
                     border: const Border(
-                      bottom: BorderSide(
-                        color: Color(0xFFE4D8CC),
-                        width: 1,
-                      ),
+                      bottom: BorderSide(color: Color(0xFFE4D8CC), width: 1),
                     ),
                   ),
                   titlesData: FlTitlesData(

@@ -118,7 +118,7 @@ class AdminHeader extends StatelessWidget {
                     Navigator.pop(ctx);
                     await Future.wait([
                       menu.refreshProducts(),
-                      orders.init(),
+                      orders.refreshOrders(),
                     ]);
                     if (context.mounted) {
                       ScaffoldMessenger.of(context).showSnackBar(
@@ -419,7 +419,10 @@ class AdminProductImage extends StatelessWidget {
     if (!resolved.startsWith('http://') &&
         !resolved.startsWith('https://') &&
         !resolved.startsWith('assets/')) {
-      final base = SupabaseConfig.supabaseUrl.trim().replaceAll(RegExp(r'/+$'), '');
+      final base = SupabaseConfig.supabaseUrl.trim().replaceAll(
+        RegExp(r'/+$'),
+        '',
+      );
       if (base.isNotEmpty) {
         final cleanPath = resolved.replaceFirst(RegExp(r'^/+'), '');
         resolved = cleanPath.startsWith('storage/v1/')
