@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'order_model.dart';
 
 class ShiftCashOutItem {
   final String id;
@@ -65,16 +66,9 @@ class ShiftRecordModel {
   bool get isClosed => status == 'closed' || closedAt != null;
 
   factory ShiftRecordModel.fromMap(Map<String, dynamic> map) {
-    DateTime parseDate(dynamic val) {
-      if (val == null) return DateTime.now();
-      if (val is DateTime) return val;
-      return DateTime.tryParse(val.toString()) ?? DateTime.now();
-    }
-
     DateTime? parseNullableDate(dynamic val) {
       if (val == null) return null;
-      if (val is DateTime) return val;
-      return DateTime.tryParse(val.toString());
+      return OrderModel.parseTimestampToLocal(val);
     }
 
     dynamic rawEntries = map['cash_out_entries'] ?? map['cash_out'] ?? [];
@@ -103,7 +97,9 @@ class ShiftRecordModel {
       id: map['id']?.toString() ?? '',
       cashierId: map['cashier_id']?.toString(),
       cashierName: map['cashier_name']?.toString() ?? 'Kasir Outlet',
-      openedAt: parseDate(map['opened_at'] ?? map['created_at']),
+      openedAt: OrderModel.parseTimestampToLocal(
+        map['opened_at'] ?? map['created_at'],
+      ),
       lastContinuedAt: parseNullableDate(map['last_continued_at']),
       closedAt: closedAt,
       openingCash: (map['opening_cash'] as num?)?.toDouble() ?? 200000,
@@ -112,7 +108,9 @@ class ShiftRecordModel {
       cashOutEntries: parsedEntries,
       status: map['status']?.toString() ??
           (closedAt != null ? 'closed' : 'active'),
-      updatedAt: parseDate(map['updated_at'] ?? map['opened_at']),
+      updatedAt: OrderModel.parseTimestampToLocal(
+        map['updated_at'] ?? map['opened_at'],
+      ),
       isSynced: synced,
     );
   }
@@ -122,14 +120,14 @@ class ShiftRecordModel {
       'id': id,
       'cashier_id': validCashierUuid ? cashierId : null,
       'cashier_name': cashierName,
-      'opened_at': openedAt.toIso8601String(),
-      'last_continued_at': lastContinuedAt?.toIso8601String(),
-      'closed_at': closedAt?.toIso8601String(),
+      'opened_at': openedAt.toUtc().toIso8601String(),
+      'last_continued_at': lastContinuedAt?.toUtc().toIso8601String(),
+      'closed_at': closedAt?.toUtc().toIso8601String(),
       'opening_cash': openingCash,
       'counted_physical_cash': countedPhysicalCash,
       'cash_out_entries': cashOutEntries.map((e) => e.toJson()).toList(),
       'status': status,
-      'updated_at': updatedAt.toIso8601String(),
+      'updated_at': updatedAt.toUtc().toIso8601String(),
     };
   }
 

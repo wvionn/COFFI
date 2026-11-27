@@ -140,13 +140,41 @@ class OrderModel {
     }
   }
 
-  int get elapsedMinutes => DateTime.now().difference(createdAt).inMinutes;
+  Duration get elapsedDuration {
+    final diff = DateTime.now().difference(createdAt.toLocal());
+    return diff.isNegative ? Duration.zero : diff;
+  }
+
+  int get elapsedMinutes => elapsedDuration.inMinutes;
 
   String get elapsedTimeString {
-    final diff = DateTime.now().difference(createdAt);
+    final diff = elapsedDuration;
     final minutes = diff.inMinutes.toString().padLeft(2, '0');
     final seconds = (diff.inSeconds % 60).toString().padLeft(2, '0');
     return '$minutes:$seconds';
+  }
+
+  static DateTime parseTimestampToLocal(dynamic val) {
+    if (val == null) return DateTime.now();
+    if (val is DateTime) return val.toLocal();
+    var raw = val.toString().trim();
+    if (raw.isEmpty) return DateTime.now();
+
+    final spaceDtMatch = RegExp(
+      r'^(\d{4}-\d{2}-\d{2})\s+(\d{2}:\d{2}:\d{2}.*)$',
+    ).firstMatch(raw);
+    if (spaceDtMatch != null) {
+      raw = '${spaceDtMatch.group(1)}T${spaceDtMatch.group(2)}';
+    }
+
+    final hasTimezoneSuffix = RegExp(
+      r'(Z|[+-]\d{2}(:?\d{2})?)$',
+      caseSensitive: false,
+    ).hasMatch(raw);
+    if (!hasTimezoneSuffix) {
+      raw = '${raw}Z';
+    }
+    return DateTime.tryParse(raw)?.toLocal() ?? DateTime.now();
   }
 
   factory OrderModel.fromMap(
@@ -154,12 +182,6 @@ class OrderModel {
     List<OrderItemModel>? items,
     String? paymentMethod,
   }) {
-    DateTime parseDate(dynamic val) {
-      if (val == null) return DateTime.now();
-      if (val is DateTime) return val;
-      return DateTime.tryParse(val.toString()) ?? DateTime.now();
-    }
-
     final rawSynced = map['is_synced'];
     final synced = rawSynced == null
         ? 1
@@ -167,10 +189,11 @@ class OrderModel {
               ? (rawSynced ? 1 : 0)
               : ((rawSynced as num?)?.toInt() == 0 ? 0 : 1));
 
+    final rawEmbedded = map['items'] ?? map['order_items'];
     final embeddedItems =
         items ??
-        ((map['items'] is List)
-            ? (map['items'] as List)
+        ((rawEmbedded is List)
+            ? rawEmbedded
                   .whereType<Map>()
                   .map(
                     (e) => OrderItemModel.fromMap(Map<String, dynamic>.from(e)),
@@ -208,9 +231,9 @@ class OrderModel {
           0.0,
       totalHpp: (map['total_hpp'] as num?)?.toDouble() ?? 0.0,
       notes: map['notes']?.toString(),
-      createdAt: parseDate(map['created_at']),
+      createdAt: parseTimestampToLocal(map['created_at']),
       updatedAt: map['updated_at'] != null
-          ? parseDate(map['updated_at'])
+          ? parseTimestampToLocal(map['updated_at'])
           : null,
       items: embeddedItems,
       paymentMethod: paymentMethod ?? map['payment_method']?.toString(),
@@ -227,7 +250,6 @@ class OrderModel {
       'table_number': tableNumber,
       'customer_id': customerId,
       'customer_name': customerName,
-      'customer_phone': customerPhone,
       'delivery_address': deliveryAddress,
       'cashier_id': cashierId,
       'cashier_name': cashierName,
@@ -237,14 +259,15 @@ class OrderModel {
       'total_amount': totalAmount,
       'total_hpp': totalHpp,
       'notes': notes,
-      'created_at': createdAt.toIso8601String(),
-      'updated_at': updatedAt?.toIso8601String(),
+      'created_at': createdAt.toUtc().toIso8601String(),
+      'updated_at': updatedAt?.toUtc().toIso8601String(),
     };
   }
 
   Map<String, dynamic> toLocalMap() {
     return {
       ...toMap(),
+      'customer_phone': customerPhone,
       'tax_rate': taxRate,
       'tax_label': taxLabel,
       'payment_method': paymentMethod,

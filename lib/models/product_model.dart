@@ -1,4 +1,5 @@
 import '../core/constants/supabase_config.dart';
+import 'order_model.dart';
 
 class ProductModel {
   final String id;
@@ -30,7 +31,7 @@ class ProductModel {
     this.trackStock = true,
     this.isActive = true,
     this.imageUrl,
-    this.unit = 'cup',
+    this.unit = 'pcs',
     this.barcode,
     this.isSynced = 1,
     this.updatedAt,
@@ -38,7 +39,11 @@ class ProductModel {
 
   bool get needsSync => isSynced == 0;
 
-  String get displayUnit => (unit != null && unit!.isNotEmpty) ? unit! : 'cup';
+  String get displayUnit {
+    final trimmed = unit?.trim();
+    if (trimmed != null && trimmed.isNotEmpty) return trimmed;
+    return 'pcs';
+  }
 
   double get marginPercentage {
     if (price <= 0) return 0.0;
@@ -145,7 +150,9 @@ class ProductModel {
           ? true
           : (map['is_active'] as bool? ?? true),
       imageUrl: _resolveImageUrl(map['image_url']),
-      unit: map['unit']?.toString() ?? 'cup',
+      unit: (map['unit']?.toString().trim().isNotEmpty ?? false)
+          ? map['unit'].toString().trim()
+          : 'pcs',
       barcode: map['barcode']?.toString().trim().isNotEmpty == true
           ? map['barcode'].toString().trim()
           : (map['sku']?.toString().trim().isNotEmpty == true
@@ -153,7 +160,7 @@ class ProductModel {
                 : null),
       isSynced: synced,
       updatedAt: map['updated_at'] != null
-          ? DateTime.tryParse(map['updated_at'].toString())
+          ? OrderModel.parseTimestampToLocal(map['updated_at'])
           : null,
     );
   }
@@ -198,7 +205,7 @@ class ProductModel {
     return {
       ...toStandardSupabaseMap(includeUnit: true),
       'is_synced': isSynced,
-      'updated_at': updatedAt?.toIso8601String(),
+      'updated_at': updatedAt?.toUtc().toIso8601String(),
     };
   }
 

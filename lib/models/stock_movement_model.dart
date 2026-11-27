@@ -1,3 +1,5 @@
+import 'order_model.dart';
+
 class StockMovementModel {
   final String id;
   final String productId;
@@ -64,12 +66,6 @@ class StockMovementModel {
   }
 
   factory StockMovementModel.fromMap(Map<String, dynamic> map) {
-    DateTime parseDate(dynamic val) {
-      if (val == null) return DateTime.now();
-      if (val is DateTime) return val;
-      return DateTime.tryParse(val.toString()) ?? DateTime.now();
-    }
-
     final normalizedType = normalizeType(map['type'] ?? map['movement_type']);
     final rawQty =
         ((map['qty_change'] ?? map['quantity'] ?? map['qty']) as num?)?.toInt() ??
@@ -100,7 +96,7 @@ class StockMovementModel {
       notes: (map['notes'] ?? map['reason'])?.toString(),
       actorId: (map['actor_id'] ?? map['created_by'])?.toString(),
       actorName: (map['actor_name'] ?? profileMap?['full_name'])?.toString(),
-      createdAt: parseDate(map['created_at']),
+      createdAt: OrderModel.parseTimestampToLocal(map['created_at']),
       isSynced: parseIsSynced(map['is_synced'], defaultValue: 1),
     );
   }
@@ -118,7 +114,7 @@ class StockMovementModel {
       'reference_id': referenceId,
       'notes': notes,
       'created_by': actorId,
-      'created_at': createdAt.toIso8601String(),
+      'created_at': createdAt.toUtc().toIso8601String(),
     };
   }
 
@@ -138,14 +134,14 @@ class StockMovementModel {
     return {
       'id': id,
       'product_id': productId,
-      'movement_type': type,
+      'type': type,
       'qty': qtyChange,
       'previous_stock': stockBefore,
       'new_stock': stockAfter,
       'reference_id': referenceId,
       'reason': notes,
       'created_by': actorId,
-      'created_at': createdAt.toIso8601String(),
+      'created_at': createdAt.toUtc().toIso8601String(),
     };
   }
 

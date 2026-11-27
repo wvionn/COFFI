@@ -46,7 +46,9 @@ class OrderItemModel {
       hpp: (map['hpp'] as num?)?.toDouble() ?? 0.0,
       subtotal: (map['subtotal'] as num?)?.toDouble() ?? 0.0,
       notes: map['notes']?.toString(),
-      isCompleted: map['is_completed'] == null ? false : (map['is_completed'] as bool),
+      isCompleted: map['is_completed'] == null
+          ? false
+          : (map['is_completed'] as bool),
       imageUrl: map['image_url']?.toString(),
       isSynced: synced,
     );
@@ -64,15 +66,11 @@ class OrderItemModel {
       'subtotal': subtotal,
       'notes': notes,
       'is_completed': isCompleted,
-      'image_url': imageUrl,
     };
   }
 
   Map<String, dynamic> toLocalMap() {
-    return {
-      ...toMap(),
-      'is_synced': isSynced,
-    };
+    return {...toMap(), 'image_url': imageUrl, 'is_synced': isSynced};
   }
 
   OrderItemModel copyWith({

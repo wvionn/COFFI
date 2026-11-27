@@ -1,3 +1,5 @@
+import 'order_model.dart';
+
 class PaymentModel {
   final String id;
   final String orderId;
@@ -27,12 +29,6 @@ class PaymentModel {
   bool get needsSync => isSynced == 0;
 
   factory PaymentModel.fromMap(Map<String, dynamic> map) {
-    DateTime parseDate(dynamic val) {
-      if (val == null) return DateTime.now();
-      if (val is DateTime) return val;
-      return DateTime.tryParse(val.toString()) ?? DateTime.now();
-    }
-
     final rawSynced = map['is_synced'];
     final synced = rawSynced == null
         ? 1
@@ -48,7 +44,9 @@ class PaymentModel {
       changeAmount: (map['change_amount'] as num?)?.toDouble() ?? 0.0,
       paymentStatus: map['payment_status']?.toString().toLowerCase() ?? 'paid',
       referenceNumber: map['reference_number']?.toString(),
-      paidAt: parseDate(map['paid_at'] ?? map['created_at']),
+      paidAt: OrderModel.parseTimestampToLocal(
+        map['paid_at'] ?? map['created_at'],
+      ),
       isSynced: synced,
     );
   }
@@ -62,7 +60,7 @@ class PaymentModel {
       'change_amount': changeAmount,
       'payment_status': paymentStatus,
       'reference_number': referenceNumber,
-      'paid_at': paidAt.toIso8601String(),
+      'paid_at': paidAt.toUtc().toIso8601String(),
     };
   }
 
