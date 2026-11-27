@@ -123,7 +123,7 @@ CREATE TABLE IF NOT EXISTS public.products (
 );
 
 ALTER TABLE public.products ADD COLUMN IF NOT EXISTS barcode VARCHAR(100);
-ALTER TABLE public.products ADD COLUMN IF NOT EXISTS unit VARCHAR(30) DEFAULT 'cup';
+ALTER TABLE public.products ADD COLUMN IF NOT EXISTS unit VARCHAR(30) DEFAULT 'pcs';
 
 -- 7. ORDERS (Pesanan)
 CREATE TABLE IF NOT EXISTS public.orders (
@@ -558,9 +558,9 @@ CREATE POLICY "Allow authenticated read stock_movements" ON public.stock_movemen
 CREATE POLICY "Allow authenticated insert stock_movements" ON public.stock_movements
     FOR INSERT TO anon, authenticated WITH CHECK (true);
 CREATE POLICY "Allow authenticated update stock_movements" ON public.stock_movements
-    FOR UPDATE TO authenticated USING (true) WITH CHECK (true);
+    FOR UPDATE TO anon, authenticated USING (true) WITH CHECK (true);
 CREATE POLICY "Allow authenticated delete stock_movements" ON public.stock_movements
-    FOR DELETE TO authenticated USING (true);
+    FOR DELETE TO anon, authenticated USING (true);
 
 CREATE POLICY "Allow public read shifts" ON public.shifts FOR SELECT TO anon, authenticated USING (true);
 CREATE POLICY "Allow authenticated manage shifts" ON public.shifts FOR ALL TO anon, authenticated USING (true) WITH CHECK (true);
