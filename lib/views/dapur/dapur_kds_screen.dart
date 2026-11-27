@@ -67,16 +67,17 @@ class _DapurKdsScreenState extends State<DapurKdsScreen>
         backgroundColor:
             AppColors.darkCoffeeHeader, // Matches other pages (Dark Coffee)
         elevation: 0,
-        titleSpacing: 4,
+        leadingWidth: 44,
+        titleSpacing: 2,
         title: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
             const Icon(
               Icons.soup_kitchen_rounded,
               color: AppColors.activePillCream,
-              size: 19,
+              size: 18,
             ),
-            const SizedBox(width: 6),
+            const SizedBox(width: 4),
             Flexible(
               child: Text(
                 'Dapur',
@@ -84,7 +85,7 @@ class _DapurKdsScreenState extends State<DapurKdsScreen>
                 overflow: TextOverflow.ellipsis,
                 style: GoogleFonts.plusJakartaSans(
                   fontWeight: FontWeight.w800,
-                  fontSize: 16,
+                  fontSize: 15,
                   color: Colors.white,
                 ),
               ),
@@ -95,8 +96,8 @@ class _DapurKdsScreenState extends State<DapurKdsScreen>
           // Compact Live Clock & Online Status
           Center(
             child: Container(
-              margin: const EdgeInsets.only(right: 4),
-              padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 4),
+              margin: const EdgeInsets.only(right: 2),
+              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
               decoration: BoxDecoration(
                 color: Colors.white.withOpacity(0.12),
                 borderRadius: BorderRadius.circular(8),
@@ -123,11 +124,42 @@ class _DapurKdsScreenState extends State<DapurKdsScreen>
             ),
           ),
 
+          // Refresh queue from cloud & local cache
+          IconButton(
+            constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+            padding: const EdgeInsets.all(4),
+            visualDensity: VisualDensity.compact,
+            style: IconButton.styleFrom(
+              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+            ),
+            tooltip: 'Muat ulang antrean',
+            icon: orderProvider.isLoading
+                ? const SizedBox(
+                    width: 15,
+                    height: 15,
+                    child: CircularProgressIndicator(
+                      strokeWidth: 2,
+                      color: AppColors.activePillCream,
+                    ),
+                  )
+                : const Icon(
+                    Icons.refresh_rounded,
+                    color: AppColors.activePillCream,
+                    size: 18,
+                  ),
+            onPressed: orderProvider.isLoading
+                ? null
+                : () => orderProvider.refreshOrders(),
+          ),
+
           // Bell sound alert toggle
           IconButton(
-            constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
-            padding: const EdgeInsets.all(6),
+            constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+            padding: const EdgeInsets.all(4),
             visualDensity: VisualDensity.compact,
+            style: IconButton.styleFrom(
+              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+            ),
             tooltip: orderProvider.soundEnabled
                 ? 'Lonceng Aktif'
                 : 'Lonceng Mati',
@@ -138,21 +170,24 @@ class _DapurKdsScreenState extends State<DapurKdsScreen>
               color: orderProvider.soundEnabled
                   ? AppColors.activePillCream
                   : Colors.white54,
-              size: 19,
+              size: 18,
             ),
             onPressed: () => orderProvider.toggleSoundAlert(),
           ),
 
           // Mode 86: Sold out manager
           IconButton(
-            constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
-            padding: const EdgeInsets.all(6),
+            constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+            padding: const EdgeInsets.all(4),
             visualDensity: VisualDensity.compact,
+            style: IconButton.styleFrom(
+              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+            ),
             tooltip: 'Kelola Menu Habis (Mode 86)',
             icon: const Icon(
               Icons.flash_on_rounded,
               color: AppColors.amberOrange,
-              size: 19,
+              size: 18,
             ),
             onPressed: () {
               Navigator.push(
@@ -164,14 +199,17 @@ class _DapurKdsScreenState extends State<DapurKdsScreen>
 
           // Logout
           IconButton(
-            constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
-            padding: const EdgeInsets.all(6),
+            constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+            padding: const EdgeInsets.all(4),
             visualDensity: VisualDensity.compact,
+            style: IconButton.styleFrom(
+              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+            ),
             tooltip: 'Keluar',
             icon: const Icon(
               Icons.logout_rounded,
               color: Colors.white70,
-              size: 19,
+              size: 18,
             ),
             onPressed: () {
               auth.logout();
@@ -181,7 +219,7 @@ class _DapurKdsScreenState extends State<DapurKdsScreen>
               );
             },
           ),
-          const SizedBox(width: 4),
+          const SizedBox(width: 2),
         ],
         bottom: TabBar(
           controller: _tabController,
@@ -198,7 +236,9 @@ class _DapurKdsScreenState extends State<DapurKdsScreen>
             Tab(
               child: FittedBox(
                 fit: BoxFit.scaleDown,
-                child: Text('🔥 BARU (${orderProvider.newKitchenOrders.length})'),
+                child: Text(
+                  '🔥 BARU (${orderProvider.newKitchenOrders.length})',
+                ),
               ),
             ),
             Tab(
@@ -321,53 +361,65 @@ class _DapurKdsScreenState extends State<DapurKdsScreen>
     String stage,
   ) {
     if (orders.isEmpty) {
-      return Center(
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 24),
-          child: Column(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              Container(
-                padding: const EdgeInsets.all(20),
-                decoration: BoxDecoration(
-                  color: Colors.white,
-                  shape: BoxShape.circle,
-                  border: Border.all(color: const Color(0xFFE2DCD5)),
-                ),
-                child: Icon(
-                  stage == OrderStatuses.pending
-                      ? Icons.check_circle_outline_rounded
-                      : (stage == OrderStatuses.processing
-                          ? Icons.soup_kitchen_outlined
-                          : Icons.done_all_rounded),
-                  size: 48,
-                  color: AppColors.roastedCoffee.withOpacity(0.4),
+      return RefreshIndicator(
+        color: AppColors.roastedCoffee,
+        onRefresh: provider.refreshOrders,
+        child: LayoutBuilder(
+          builder: (context, constraints) => SingleChildScrollView(
+            physics: const AlwaysScrollableScrollPhysics(),
+            child: ConstrainedBox(
+              constraints: BoxConstraints(minHeight: constraints.maxHeight),
+              child: Center(
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 24),
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      Container(
+                        padding: const EdgeInsets.all(20),
+                        decoration: BoxDecoration(
+                          color: Colors.white,
+                          shape: BoxShape.circle,
+                          border: Border.all(color: const Color(0xFFE2DCD5)),
+                        ),
+                        child: Icon(
+                          stage == OrderStatuses.pending
+                              ? Icons.check_circle_outline_rounded
+                              : (stage == OrderStatuses.processing
+                                    ? Icons.soup_kitchen_outlined
+                                    : Icons.done_all_rounded),
+                          size: 48,
+                          color: AppColors.roastedCoffee.withOpacity(0.4),
+                        ),
+                      ),
+                      const SizedBox(height: 16),
+                      Text(
+                        stage == OrderStatuses.pending
+                            ? 'Tidak ada antrean pesanan baru'
+                            : (stage == OrderStatuses.processing
+                                  ? 'Tidak ada pesanan sedang dimasak'
+                                  : 'Belum ada pesanan yang siap'),
+                        textAlign: TextAlign.center,
+                        style: GoogleFonts.plusJakartaSans(
+                          fontSize: 15,
+                          fontWeight: FontWeight.w700,
+                          color: AppColors.textSecondary,
+                        ),
+                      ),
+                      const SizedBox(height: 6),
+                      Text(
+                        'Pesanan baru dari kasir akan otomatis muncul di sini.',
+                        textAlign: TextAlign.center,
+                        style: GoogleFonts.plusJakartaSans(
+                          fontSize: 12,
+                          color: AppColors.textMuted,
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
               ),
-              const SizedBox(height: 16),
-              Text(
-                stage == OrderStatuses.pending
-                    ? 'Tidak ada antrean pesanan baru'
-                    : (stage == OrderStatuses.processing
-                        ? 'Tidak ada pesanan sedang dimasak'
-                        : 'Belum ada pesanan yang siap'),
-                textAlign: TextAlign.center,
-                style: GoogleFonts.plusJakartaSans(
-                  fontSize: 15,
-                  fontWeight: FontWeight.w700,
-                  color: AppColors.textSecondary,
-                ),
-              ),
-              const SizedBox(height: 6),
-              Text(
-                'Pesanan baru dari kasir akan otomatis muncul di sini.',
-                textAlign: TextAlign.center,
-                style: GoogleFonts.plusJakartaSans(
-                  fontSize: 12,
-                  color: AppColors.textMuted,
-                ),
-              ),
-            ],
+            ),
           ),
         ),
       );
@@ -386,7 +438,12 @@ class _DapurKdsScreenState extends State<DapurKdsScreen>
               itemCount: orders.length,
               separatorBuilder: (_, __) => const SizedBox(height: 16),
               itemBuilder: (context, index) {
-                return _buildTicketCard(context, orders[index], provider, stage);
+                return _buildTicketCard(
+                  context,
+                  orders[index],
+                  provider,
+                  stage,
+                );
               },
             );
           }

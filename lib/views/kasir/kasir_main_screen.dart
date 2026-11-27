@@ -38,7 +38,12 @@ class _KasirMainScreenState extends State<KasirMainScreen> {
   @override
   void initState() {
     super.initState();
-    WidgetsBinding.instance.addPostFrameCallback((_) => _checkShift24Hours());
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _checkShift24Hours();
+      if (mounted) {
+        context.read<OrderProvider>().refreshOrders();
+      }
+    });
   }
 
   Future<void> _checkShift24Hours() async {
@@ -141,18 +146,14 @@ class _KasirMainScreenState extends State<KasirMainScreen> {
   void _openBarcodeScanner() {
     Navigator.push(
       context,
-      MaterialPageRoute(
-        builder: (_) => const KasirBarcodeScannerScreen(),
-      ),
+      MaterialPageRoute(builder: (_) => const KasirBarcodeScannerScreen()),
     );
   }
 
   void _openAntrean() {
     Navigator.push(
       context,
-      MaterialPageRoute(
-        builder: (_) => const KasirOrdersTrackingScreen(),
-      ),
+      MaterialPageRoute(builder: (_) => const KasirOrdersTrackingScreen()),
     );
   }
 
