@@ -31,13 +31,17 @@ class _CustomerOrdersTabState extends State<CustomerOrdersTab> {
     if (!mounted) return;
     final auth = context.read<AuthProvider>();
     final orderProvider = context.read<OrderProvider>();
-    final uid = auth.currentProfile?.id;
+    final profile = auth.currentProfile;
+    final uid = profile?.id;
     if (uid != null &&
         uid.isNotEmpty &&
         _triggeredSyncForUserId != uid &&
         orderProvider.lastSyncedProfileId != uid) {
       _triggeredSyncForUserId = uid;
-      await orderProvider.refreshOrders(customerId: uid);
+      await orderProvider.refreshOrders(
+        customerId: uid,
+        customerName: profile?.fullName,
+      );
     }
   }
 
@@ -80,6 +84,25 @@ class _CustomerOrdersTabState extends State<CustomerOrdersTab> {
                     strokeWidth: 2.2,
                     color: AppColors.figmaCoffee,
                   ),
+                )
+              else
+                IconButton(
+                  tooltip: 'Muat ulang pesanan',
+                  constraints: const BoxConstraints(
+                    minWidth: 36,
+                    minHeight: 36,
+                  ),
+                  padding: EdgeInsets.zero,
+                  visualDensity: VisualDensity.compact,
+                  icon: const Icon(
+                    Icons.refresh_rounded,
+                    color: AppColors.figmaCoffee,
+                    size: 22,
+                  ),
+                  onPressed: () => orderProvider.refreshOrders(
+                    customerId: profile?.id,
+                    customerName: profile?.fullName,
+                  ),
                 ),
             ],
           ),
@@ -89,8 +112,10 @@ class _CustomerOrdersTabState extends State<CustomerOrdersTab> {
         Expanded(
           child: RefreshIndicator(
             color: AppColors.figmaCoffee,
-            onRefresh: () =>
-                orderProvider.refreshOrders(customerId: profile?.id),
+            onRefresh: () => orderProvider.refreshOrders(
+              customerId: profile?.id,
+              customerName: profile?.fullName,
+            ),
             child: customerOrders.isEmpty
                 ? ListView(
                     physics: const AlwaysScrollableScrollPhysics(

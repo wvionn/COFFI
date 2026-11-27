@@ -88,7 +88,12 @@ class _CustomerMainScreenState extends State<CustomerMainScreen> {
                   ),
 
                   // 4: Profil
-                  const CustomerProfileTab(),
+                  CustomerProfileTab(
+                    onNavigateToOrders: () =>
+                        setState(() => _currentTabIndex = 3),
+                    onNavigateToMenu: () =>
+                        setState(() => _currentTabIndex = 1),
+                  ),
                 ],
               ),
 

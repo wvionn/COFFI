@@ -7,6 +7,7 @@ import '../../../core/utils/currency_formatter.dart';
 import '../../../providers/auth_provider.dart';
 import '../../../providers/cart_provider.dart';
 import '../../../providers/order_provider.dart';
+import '../../../services/supabase_service.dart';
 
 class CustomerPaymentSheet extends StatefulWidget {
   final VoidCallback onOrderSuccess;
@@ -81,7 +82,9 @@ class _CustomerPaymentSheetState extends State<CustomerPaymentSheet> {
       orderType: cart.orderType,
       tableId: null,
       tableNumber: null,
-      customerId: auth.currentProfile?.id,
+      customerId:
+          auth.currentProfile?.id ??
+          SupabaseService.instance.currentAuthUserId,
       customerName: cart.customerName.isNotEmpty
           ? cart.customerName
           : (fallbackCustomer.isNotEmpty ? fallbackCustomer : 'Pelanggan'),
