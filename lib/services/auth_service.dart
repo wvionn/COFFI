@@ -1,4 +1,5 @@
 import 'package:flutter/foundation.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
 import '../models/profile_model.dart';
 import 'supabase_service.dart';
 
@@ -109,6 +110,18 @@ class AuthService {
     }
   }
 
+  String? _inferStaffRoleFromEmail(String email) {
+    final lower = email.trim().toLowerCase();
+    if (lower.contains('admin') || lower.contains('owner')) return 'admin';
+    if (lower.contains('dapur') ||
+        lower.contains('barista') ||
+        lower.contains('kitchen')) {
+      return 'dapur';
+    }
+    if (lower.contains('kasir') || lower.contains('cashier')) return 'kasir';
+    return null;
+  }
+
   /// Register new customer account via Supabase or demo mode
   Future<ProfileModel?> signUpWithEmail({
     required String email,
@@ -135,8 +148,9 @@ class AuthService {
             email: email,
             isActive: true,
           );
-          await sb.client.from('profiles').upsert(newProfile.toMap());
+          await sb.upsertProfileResilient(newProfile.toMap());
           _setCurrentProfile(newProfile);
+          await sb.refreshRealtimeSubscriptions();
           return _currentProfile;
         }
       } catch (e) {
@@ -171,6 +185,24 @@ class AuthService {
     return guestProfile;
   }
 
+  Future<void> _syncAuthenticatedStaffMetadataAndProfile(
+    SupabaseService sb,
+    ProfileModel profile,
+  ) async {
+    try {
+      await sb.upsertProfileResilient(profile.toMap());
+    } catch (err) {
+      debugPrint('Notice: could not upsert profile: $err');
+    }
+    try {
+      await sb.client.auth.updateUser(
+        UserAttributes(
+          data: {'role': profile.role, 'full_name': profile.fullName},
+        ),
+      );
+    } catch (_) {}
+  }
+
   /// Login via Supabase Auth (Email & Password)
   Future<ProfileModel?> signInWithEmail({
     required String email,
@@ -194,60 +226,62 @@ class AuthService {
               .eq('id', res.user!.id)
               .maybeSingle();
 
+          final inferredRole = _inferStaffRoleFromEmail(cleanEmail);
           if (profileData != null) {
             final profile = ProfileModel.fromMap(profileData);
-            // Safety check: auto-correct role if email is explicitly a role-specific account
-            if ((cleanEmail.contains('dapur') || cleanEmail.contains('barista')) && !profile.isDapur) {
-              _setCurrentProfile(profile.copyWith(role: 'dapur'));
-            } else if ((cleanEmail.contains('kasir') || cleanEmail.contains('cashier')) && !profile.isKasir) {
-              _setCurrentProfile(profile.copyWith(role: 'kasir'));
-            } else {
-              _setCurrentProfile(profile);
+            final effectiveProfile =
+                (inferredRole != null &&
+                    profile.role.toLowerCase().trim() != inferredRole)
+                ? profile.copyWith(role: inferredRole, email: cleanEmail)
+                : ((profile.email == null || profile.email!.isEmpty)
+                      ? profile.copyWith(email: cleanEmail)
+                      : profile);
+            _setCurrentProfile(effectiveProfile);
+            if (effectiveProfile.role != profile.role ||
+                profile.email != effectiveProfile.email) {
+              await _syncAuthenticatedStaffMetadataAndProfile(
+                sb,
+                effectiveProfile,
+              );
             }
+            await sb.refreshRealtimeSubscriptions();
             return _currentProfile;
           } else {
             // Determine role dynamically from metadata, demo list, or email keywords
             String resolvedRole = 'user';
-            String resolvedName = res.user!.userMetadata?['full_name'] ?? email.split('@').first;
+            String resolvedName =
+                res.user!.userMetadata?['full_name']?.toString() ??
+                email.split('@').first;
 
             if (res.user!.userMetadata?['role'] != null) {
-              resolvedRole = res.user!.userMetadata!['role'].toString().toLowerCase();
-            } else {
-              final matchedDemo = _demoStaffList.where(
-                (s) => s.email?.toLowerCase() == cleanEmail,
-              ).toList();
-              if (matchedDemo.isNotEmpty) {
+              resolvedRole = res.user!.userMetadata!['role']
+                  .toString()
+                  .toLowerCase();
+            }
+            if (inferredRole != null && resolvedRole != inferredRole) {
+              resolvedRole = inferredRole;
+            }
+            final matchedDemo = _demoStaffList
+                .where((s) => s.email?.toLowerCase() == cleanEmail)
+                .toList();
+            if (matchedDemo.isNotEmpty) {
+              if (inferredRole == null &&
+                  res.user!.userMetadata?['role'] == null) {
                 resolvedRole = matchedDemo.first.role;
-                resolvedName = matchedDemo.first.fullName;
-              } else if (cleanEmail.contains('admin') || cleanEmail.contains('owner')) {
-                resolvedRole = 'admin';
-                resolvedName = 'Ronald (Owner)';
-              } else if (cleanEmail.contains('dapur') || cleanEmail.contains('barista') || cleanEmail.contains('kitchen')) {
-                resolvedRole = 'dapur';
-                resolvedName = 'Budi Santoso (Barista)';
-              } else if (cleanEmail.contains('kasir') || cleanEmail.contains('cashier')) {
-                resolvedRole = 'kasir';
-                resolvedName = 'Siti Rahma';
               }
+              resolvedName = matchedDemo.first.fullName;
             }
 
-            _setCurrentProfile(
-              ProfileModel(
-                id: res.user!.id,
-                fullName: resolvedName,
-                role: resolvedRole,
-                email: cleanEmail,
-                isActive: true,
-              ),
+            final newProfile = ProfileModel(
+              id: res.user!.id,
+              fullName: resolvedName,
+              role: resolvedRole,
+              email: cleanEmail,
+              isActive: true,
             );
-
-            // Persist the profile to Supabase so it has a persistent role
-            try {
-              await sb.client.from('profiles').upsert(_currentProfile!.toMap());
-            } catch (err) {
-              debugPrint('Notice: could not upsert profile: $err');
-            }
-
+            _setCurrentProfile(newProfile);
+            await _syncAuthenticatedStaffMetadataAndProfile(sb, newProfile);
+            await sb.refreshRealtimeSubscriptions();
             return _currentProfile;
           }
         }
@@ -255,12 +289,16 @@ class AuthService {
         debugPrint('Auth signInWithEmail error: $e');
         // If it's a demo account and not yet registered in Supabase Auth, fall back gracefully
         if (isDemoAccount) {
+          try {
+            await sb.client.auth.signOut().timeout(const Duration(seconds: 3));
+          } catch (_) {}
           debugPrint('Falling back to local demo profile for $cleanEmail');
           final matched = _demoStaffList
               .where((u) => u.isActive && u.email?.toLowerCase() == cleanEmail)
               .toList();
           if (matched.isNotEmpty) {
             _setCurrentProfile(matched.first);
+            await sb.refreshRealtimeSubscriptions();
             return _currentProfile;
           }
         }
@@ -332,6 +370,69 @@ class AuthService {
     return true;
   }
 
+  Future<ProfileModel?> updateCurrentProfile({
+    required String fullName,
+    String? phone,
+  }) async {
+    final cleanName = fullName.trim();
+    if (cleanName.isEmpty) return _currentProfile;
+
+    final cleanPhone = phone?.trim();
+    final existing = _currentProfile;
+    if (existing == null) return null;
+
+    final updated = existing.copyWith(
+      fullName: cleanName,
+      phone: cleanPhone != null && cleanPhone.isNotEmpty ? cleanPhone : null,
+    );
+    _setCurrentProfile(updated);
+
+    final idx = _demoStaffList.indexWhere((s) => s.id == existing.id);
+    if (idx != -1) {
+      _demoStaffList[idx] = updated;
+    }
+
+    final sb = SupabaseService.instance;
+    if (sb.isConnected) {
+      final isUuid = RegExp(
+        r'^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$',
+      ).hasMatch(existing.id);
+      if (isUuid) {
+        try {
+          await sb.client
+              .from('profiles')
+              .update({
+                'full_name': updated.fullName,
+                'phone': updated.phone,
+                'updated_at': DateTime.now().toUtc().toIso8601String(),
+              })
+              .eq('id', existing.id);
+        } catch (e) {
+          debugPrint('Notice: update profile in Supabase failed: $e');
+        }
+      }
+    }
+    return _currentProfile;
+  }
+
+  Future<bool> changePassword({
+    required String currentPassword,
+    required String newPassword,
+  }) async {
+    if (newPassword.trim().length < 6) {
+      throw ArgumentError('Kata sandi baru minimal 6 karakter.');
+    }
+    final sb = SupabaseService.instance;
+    if (sb.isConnected && sb.client.auth.currentUser != null) {
+      await sb.client.auth.updateUser(
+        UserAttributes(password: newPassword.trim()),
+      );
+      return true;
+    }
+    // Demo / Guest / offline mode fallback
+    return true;
+  }
+
   Future<void> signOut() async {
     final sb = SupabaseService.instance;
     if (sb.isConnected) {
@@ -340,5 +441,8 @@ class AuthService {
       } catch (_) {}
     }
     _setCurrentProfile(null);
+    if (sb.isConnected) {
+      await sb.refreshRealtimeSubscriptions();
+    }
   }
 }

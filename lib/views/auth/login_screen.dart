@@ -27,6 +27,7 @@ class _LoginScreenState extends State<LoginScreen> {
   final _passwordController = TextEditingController();
   bool _isPasswordVisible = false;
   bool _showDemoAccounts = false;
+  bool _isSubmitting = false;
 
   @override
   void dispose() {
@@ -48,18 +49,23 @@ class _LoginScreenState extends State<LoginScreen> {
       return;
     }
 
+    if (_isSubmitting) return;
+    _isSubmitting = true;
     final authProvider = context.read<AuthProvider>();
-    final success = await authProvider.loginWithEmail(email, password);
+    final orderProvider = context.read<OrderProvider>();
+    final bool success;
+    try {
+      success = await authProvider.loginWithEmail(email, password);
+    } finally {
+      _isSubmitting = false;
+    }
     if (!mounted) return;
 
     if (success) {
-      try {
-        await context.read<OrderProvider>().syncAfterLogin(
-          authProvider.currentProfile,
-        );
-      } catch (_) {}
-      if (!mounted) return;
-      _navigateForRole(authProvider.currentProfile!);
+      final profile = authProvider.currentProfile!;
+      // Navigate immediately; sync data in the background so login isn't blocked.
+      orderProvider.syncAfterLogin(profile).catchError((_) {});
+      _navigateForRole(profile);
     } else {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
