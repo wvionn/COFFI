@@ -1,0 +1,8 @@
+[functions.create-midtrans-payment]
+verify_jwt = false
+
+[functions.midtrans-webhook]
+verify_jwt = false
+
+[functions.send-invoice-email]
+verify_jwt = false

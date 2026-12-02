@@ -175,6 +175,20 @@ class OrderProvider extends ChangeNotifier {
     }
   }
 
+  /// Optimistically promotes a paid digital order from `menunggu_validasi`
+  /// to `pending` locally so Customer Orders tab immediately hides `Bayar Sekarang`.
+  void markOrderPaidLocally(String orderId) {
+    final idx = _orders.indexWhere((o) => o.id == orderId);
+    if (idx == -1) return;
+    if (_orders[idx].isWaitingValidation) {
+      _orders[idx] = _orders[idx].copyWith(
+        status: OrderStatuses.pending,
+        updatedAt: DateTime.now(),
+      );
+      notifyListeners();
+    }
+  }
+
   Future<bool> updateStatus(String orderId, String newStatus) async {
     _errorMessage = null;
     // Optimistically update local state so Antrean & Dapur react immediately without stale cards
@@ -301,6 +315,7 @@ class OrderProvider extends ChangeNotifier {
     String? tableNumber,
     String? customerId,
     String? customerName,
+    String? customerEmail,
     String? customerPhone,
     String? deliveryAddress,
     String? cashierId,
@@ -311,41 +326,55 @@ class OrderProvider extends ChangeNotifier {
     required double changeAmount,
     String? generalNotes,
     String initialStatus = OrderStatuses.pending,
+    String? initialPaymentStatus,
+    bool awaitRemotePush = false,
   }) async {
+    _errorMessage = null;
     _isLoading = true;
     notifyListeners();
 
-    final order = await _service.createOrder(
-      orderType: orderType,
-      tableId: tableId,
-      tableNumber: tableNumber,
-      customerId: customerId,
-      customerName: customerName,
-      customerPhone: customerPhone,
-      deliveryAddress: deliveryAddress,
-      cashierId: cashierId,
-      cashierName: cashierName,
-      items: items.cast(),
-      paymentMethod: paymentMethod,
-      amountPaid: amountPaid,
-      changeAmount: changeAmount,
-      generalNotes: generalNotes,
-      initialStatus: initialStatus,
-    );
+    try {
+      final order = await _service.createOrder(
+        orderType: orderType,
+        tableId: tableId,
+        tableNumber: tableNumber,
+        customerId: customerId,
+        customerName: customerName,
+        customerEmail: customerEmail,
+        customerPhone: customerPhone,
+        deliveryAddress: deliveryAddress,
+        cashierId: cashierId,
+        cashierName: cashierName,
+        items: items.cast(),
+        paymentMethod: paymentMethod,
+        amountPaid: amountPaid,
+        changeAmount: changeAmount,
+        generalNotes: generalNotes,
+        initialStatus: initialStatus,
+        initialPaymentStatus: initialPaymentStatus,
+        awaitRemotePush: awaitRemotePush,
+      );
 
-    if (order != null) {
-      if (cashierId == null ||
-          initialStatus == OrderStatuses.waitingValidation) {
-        _sessionCustomerOrderIds.add(order.id);
+      if (order != null) {
+        if (cashierId == null ||
+            initialStatus == OrderStatuses.waitingValidation) {
+          _sessionCustomerOrderIds.add(order.id);
+        }
+        if (!_orders.any((o) => o.id == order.id)) {
+          _orders = [order, ..._orders];
+        }
+      } else {
+        _errorMessage =
+            _service.lastOrderError ?? 'Gagal membuat pesanan. Coba lagi.';
       }
-      if (!_orders.any((o) => o.id == order.id)) {
-        _orders = [order, ..._orders];
-      }
+      return order;
+    } catch (e) {
+      _errorMessage = 'Gagal membuat pesanan: $e';
+      return null;
+    } finally {
+      _isLoading = false;
+      notifyListeners();
     }
-
-    _isLoading = false;
-    notifyListeners();
-    return order;
   }
 
   Future<bool> createCustomerOrder({

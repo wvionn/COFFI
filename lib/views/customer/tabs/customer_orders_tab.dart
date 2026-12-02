@@ -8,6 +8,9 @@ import '../../../core/utils/currency_formatter.dart';
 import '../../../models/order_model.dart';
 import '../../../providers/auth_provider.dart';
 import '../../../providers/order_provider.dart';
+import '../../../services/midtrans_payment_service.dart';
+import '../widgets/customer_payment_sheet.dart';
+import '../widgets/customer_receipt_dialog.dart';
 
 class CustomerOrdersTab extends StatefulWidget {
   final VoidCallback onGoToMenu;
@@ -205,7 +208,7 @@ class _CustomerOrdersTabState extends State<CustomerOrdersTab> {
     final badgeText = statusBadge.label;
     final badgeIcon = statusBadge.icon;
 
-    final timeStr = DateFormat('dd MMM yyyy, HH:mm').format(order.createdAt);
+    final timeStr = _formatOrderDate(order.createdAt);
 
     return Container(
       margin: const EdgeInsets.only(bottom: 14),
@@ -438,9 +441,197 @@ class _CustomerOrdersTabState extends State<CustomerOrdersTab> {
               ),
             ],
           ),
+
+          const SizedBox(height: 12),
+
+          // Receipt Print / Resume Payment Actions
+          Row(
+            children: [
+              if (order.isWaitingValidation && order.isQrisOrDigitalPayment) ...[
+                Expanded(
+                  child: ElevatedButton.icon(
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: AppColors.figmaCoffee,
+                      foregroundColor: Colors.white,
+                      elevation: 0,
+                      padding: const EdgeInsets.symmetric(vertical: 10),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                    ),
+                    onPressed: () => _handleResumeMidtransPayment(context, order),
+                    icon: const Icon(Icons.qr_code_2_rounded, size: 17),
+                    label: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: Text(
+                        'Bayar Sekarang',
+                        style: GoogleFonts.plusJakartaSans(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 8),
+              ],
+              Expanded(
+                child: OutlinedButton.icon(
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: AppColors.figmaCoffee,
+                    side: const BorderSide(color: Color(0xFFD6C2B2)),
+                    padding: const EdgeInsets.symmetric(vertical: 10),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                  ),
+                  onPressed: () => _handleOpenReceipt(context, order),
+                  icon: const Icon(Icons.receipt_long_rounded, size: 17),
+                  label: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: Text(
+                      'Lihat & Cetak Struk',
+                      style: GoogleFonts.plusJakartaSans(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
         ],
       ),
     );
+  }
+
+  Future<void> _handleOpenReceipt(
+    BuildContext context,
+    OrderModel order,
+  ) async {
+    final auth = context.read<AuthProvider>();
+    final payRow =
+        await MidtransPaymentService.instance.fetchPaymentRow(order.id);
+    if (!context.mounted) return;
+
+    final isPaid = payRow != null
+        ? payRow['payment_status']?.toString().toLowerCase() == 'paid'
+        : (!order.isWaitingValidation && !order.isCancelled);
+    final email = order.customerEmail ?? auth.currentProfile?.email;
+    final ref = payRow?['midtrans_order_id']?.toString() ??
+        payRow?['reference_number']?.toString();
+    final alreadyEmailed = payRow?['invoice_emailed_at'] != null;
+
+    await CustomerReceiptDialog.show(
+      context,
+      order: order,
+      isPaid: isPaid,
+      customerEmail: email,
+      referenceNumber: ref,
+      initialEmailSent: alreadyEmailed,
+    );
+  }
+
+  Future<void> _handleResumeMidtransPayment(
+    BuildContext context,
+    OrderModel order,
+  ) async {
+    final payRow =
+        await MidtransPaymentService.instance.fetchPaymentRow(order.id);
+    if (!context.mounted) return;
+
+    if (payRow != null &&
+        payRow['payment_status']?.toString().toLowerCase() == 'paid') {
+      await _handleOpenReceipt(context, order);
+      if (mounted) {
+        context.read<OrderProvider>().refreshOrders();
+      }
+      return;
+    }
+
+    final existingQr = payRow?['qr_string']?.toString();
+    final existingQrUrl = payRow?['qr_url']?.toString();
+    final existingVa = payRow?['va_number']?.toString();
+    final existingMidtransId = payRow?['midtrans_order_id']?.toString() ??
+        payRow?['reference_number']?.toString();
+    final expiresAt = payRow?['expires_at'] != null
+        ? DateTime.tryParse(payRow!['expires_at'].toString())?.toLocal()
+        : null;
+    final notExpired =
+        expiresAt == null || expiresAt.isAfter(DateTime.now().add(const Duration(seconds: 30)));
+
+    MidtransChargeResult charge;
+    if (notExpired &&
+        ((existingQr != null && existingQr.isNotEmpty) ||
+            (existingQrUrl != null && existingQrUrl.isNotEmpty) ||
+            (existingVa != null && existingVa.isNotEmpty))) {
+      final sandboxScanUrl =
+          await MidtransPaymentService.instance.getSandboxScanUrl(order.id);
+      if (!context.mounted) return;
+      charge = MidtransChargeResult(
+        success: true,
+        orderId: order.id,
+        midtransOrderId: existingMidtransId,
+        paymentType: order.resolvedPaymentMethod,
+        grossAmount: order.totalAmount,
+        qrString: existingQr,
+        qrUrl: existingQrUrl,
+        vaNumber: existingVa,
+        bankName: payRow?['bank_name']?.toString(),
+        expiresAt: expiresAt,
+        isSandbox: sandboxScanUrl != null ||
+            (existingQrUrl?.contains('sandbox') ?? true),
+        sandboxScanUrl: sandboxScanUrl,
+        simulatorUrl: order.resolvedPaymentMethod == 'transfer'
+            ? 'https://simulator.sandbox.midtrans.com/'
+            : 'https://simulator.sandbox.midtrans.com/v2/qris/index',
+      );
+    } else {
+      final auth = context.read<AuthProvider>();
+      charge = await MidtransPaymentService.instance.createCharge(
+        order: order,
+        paymentType: order.resolvedPaymentMethod,
+        customerEmail: order.customerEmail ?? auth.currentProfile?.email,
+      );
+      if (!context.mounted) return;
+      if (!charge.success) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              charge.errorMessage ?? 'Gagal memuat QRIS Midtrans.',
+            ),
+            backgroundColor: AppColors.berryRed,
+          ),
+        );
+        return;
+      }
+      if (charge.transactionStatus.toLowerCase() == 'settlement') {
+        await _handleOpenReceipt(context, order);
+        if (mounted) {
+          context.read<OrderProvider>().refreshOrders();
+        }
+        return;
+      }
+    }
+
+    await CustomerPaymentSheet.show(
+      context,
+      onOrderSuccess: () {
+        if (!mounted) return;
+        context.read<OrderProvider>().refreshOrders();
+      },
+      existingOrder: order,
+      existingCharge: charge,
+    );
+  }
+
+  String _formatOrderDate(DateTime dt) {
+    try {
+      return DateFormat('dd MMM yyyy, HH:mm', 'id_ID').format(dt.toLocal());
+    } catch (_) {
+      return DateFormat('dd MMM yyyy, HH:mm').format(dt.toLocal());
+    }
   }
 
   _OrderStatusBadge _resolveStatusBadge(OrderModel order) {

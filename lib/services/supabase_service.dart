@@ -1841,6 +1841,9 @@ class SupabaseService {
         'order_type': order.orderType,
         'customer_id': ?resolvedCustomerUuid,
         'customer_name': order.customerName ?? 'Pelanggan',
+        if (order.customerEmail != null &&
+            order.customerEmail!.trim().isNotEmpty)
+          'customer_email': order.customerEmail!.trim(),
         'status': order.status,
         'subtotal': order.subtotalAmount,
         'tax': order.taxAmount,
@@ -2126,17 +2129,22 @@ class SupabaseService {
             .toList();
 
         final Map<String, String> paymentByOrderId = {};
+        final Set<String> paidOrderIds = {};
         if (orderIds.isNotEmpty) {
           try {
             final paymentsData = await client
                 .from('payments')
-                .select('order_id, payment_method')
+                .select('order_id, payment_method, payment_status')
                 .inFilter('order_id', orderIds);
             for (final p in (paymentsData as List)) {
               final oid = p['order_id']?.toString();
               final method = p['payment_method']?.toString().toLowerCase();
+              final pStatus = p['payment_status']?.toString().toLowerCase();
               if (oid != null && method != null && method.isNotEmpty) {
                 paymentByOrderId[oid] = method;
+              }
+              if (oid != null && pStatus == 'paid') {
+                paidOrderIds.add(oid);
               }
             }
           } catch (payErr) {
@@ -2227,11 +2235,15 @@ class SupabaseService {
 
         final List<OrderModel> remoteOrders = orderRows.map((o) {
           final oid = o['id']?.toString() ?? '';
-          return OrderModel.fromMap(
+          final order = OrderModel.fromMap(
             o,
             items: itemsByOrderId[oid],
             paymentMethod: paymentByOrderId[oid],
           );
+          if (paidOrderIds.contains(oid) && order.isWaitingValidation) {
+            return order.copyWith(status: OrderStatuses.pending);
+          }
+          return order;
         }).toList();
 
         return await _reconcilePulledOrders(remoteOrders);
@@ -2251,6 +2263,7 @@ class SupabaseService {
     String? tableNumber,
     String? customerId,
     String? customerName,
+    String? customerEmail,
     String? customerPhone,
     String? deliveryAddress,
     String? cashierId,
@@ -2261,6 +2274,8 @@ class SupabaseService {
     required double changeAmount,
     String? generalNotes,
     String initialStatus = OrderStatuses.pending,
+    String? initialPaymentStatus,
+    bool awaitRemotePush = false,
   }) async {
     final orderId = const Uuid().v4();
     final now = DateTime.now();
@@ -2306,6 +2321,11 @@ class SupabaseService {
             ? customerId.trim()
             : AuthService.instance.currentProfile?.id);
 
+    final effectiveCustomerEmail =
+        (customerEmail != null && customerEmail.trim().isNotEmpty)
+        ? customerEmail.trim().toLowerCase()
+        : AuthService.instance.currentProfile?.email?.trim().toLowerCase();
+
     final order = OrderModel(
       id: orderId,
       invoiceNumber: invoiceNumber,
@@ -2314,6 +2334,7 @@ class SupabaseService {
       tableNumber: tableNumber,
       customerId: effectiveCustomerId,
       customerName: customerName,
+      customerEmail: effectiveCustomerEmail,
       customerPhone: customerPhone,
       deliveryAddress: deliveryAddress,
       cashierId: cashierId,
@@ -2340,10 +2361,11 @@ class SupabaseService {
       amountPaid: amountPaid,
       changeAmount: changeAmount,
       paymentStatus:
-          initialStatus == OrderStatuses.waitingValidation &&
-              paymentMethod == 'cash'
-          ? 'pending'
-          : 'paid',
+          initialPaymentStatus ??
+          (initialStatus == OrderStatuses.waitingValidation &&
+                  paymentMethod == 'cash'
+              ? 'pending'
+              : 'paid'),
       paidAt: now,
       isSynced: 0,
     );
@@ -2353,7 +2375,7 @@ class SupabaseService {
     await _syncStore.linkOrderOwner(
       orderId,
       customerId: effectiveCustomerId,
-      email: AuthService.instance.currentProfile?.email,
+      email: effectiveCustomerEmail,
     );
     await _syncStore.upsertPayment(payment, isSynced: 0);
 
@@ -2425,10 +2447,8 @@ class SupabaseService {
     _stockMovementsStreamController.add(await fetchStockMovementsOfflineSafe());
 
     if (isConnected) {
-      // The order is already persisted locally (is_synced=0). Push to Supabase
-      // in the background so checkout doesn't block on network/schema retries.
       _localFallbackOrders.insert(0, order);
-      unawaited(() async {
+      Future<void> pushTask() async {
         try {
           await _pushOrderToSupabase(order, payment);
           await _syncStore.markOrderAndChildrenSynced(order.id);
@@ -2453,7 +2473,35 @@ class SupabaseService {
             fetchStockMovements(),
           ]);
         } catch (_) {}
-      }());
+      }
+
+      if (awaitRemotePush) {
+        try {
+          await _pushOrderToSupabase(
+            order,
+            payment,
+          ).timeout(const Duration(seconds: 15));
+          await _syncStore.markOrderAndChildrenSynced(order.id);
+          _localFallbackOrders.removeWhere((o) => o.id == order.id);
+          unawaited(() async {
+            try {
+              await Future.wait([
+                fetchOrders(),
+                fetchProducts(),
+                fetchStockMovements(),
+              ]);
+            } catch (_) {}
+          }());
+        } catch (e) {
+          debugPrint(
+            'Error createOrder awaitRemotePush (saved offline is_synced=0): $e',
+          );
+        }
+      } else {
+        // The order is already persisted locally (is_synced=0). Push to Supabase
+        // in the background so checkout doesn't block on network/schema retries.
+        unawaited(pushTask());
+      }
       if (initialStatus == OrderStatuses.pending) {
         _newOrderAlertController.add(order);
       }

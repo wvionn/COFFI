@@ -43,6 +43,9 @@ dependencies:
   shared_preferences: ^2.5.5
   flutter_dotenv: ^6.0.1
   mobile_scanner: ^7.5.0
+  qr_flutter: ^4.1.0
+  pdf: ^3.11.3
+  printing: ^5.14.2
 
 dev_dependencies:
   flutter_test:

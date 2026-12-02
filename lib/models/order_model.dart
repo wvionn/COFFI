@@ -11,6 +11,7 @@ class OrderModel {
   final int? queueNumber;
   final String? customerId;
   final String? customerName;
+  final String? customerEmail;
   final String? customerPhone;
   final String? deliveryAddress;
   final String? cashierId;
@@ -40,6 +41,7 @@ class OrderModel {
     this.queueNumber,
     this.customerId,
     this.customerName,
+    this.customerEmail,
     this.customerPhone,
     this.deliveryAddress,
     this.cashierId,
@@ -211,6 +213,7 @@ class OrderModel {
       queueNumber: (map['queue_number'] as num?)?.toInt(),
       customerId: (map['customer_id'] ?? map['user_id'])?.toString(),
       customerName: map['customer_name']?.toString(),
+      customerEmail: map['customer_email']?.toString(),
       customerPhone: map['customer_phone']?.toString(),
       deliveryAddress: map['delivery_address']?.toString(),
       cashierId: map['cashier_id']?.toString(),
@@ -250,6 +253,8 @@ class OrderModel {
       'table_number': tableNumber,
       'customer_id': customerId,
       'customer_name': customerName,
+      if (customerEmail != null && customerEmail!.trim().isNotEmpty)
+        'customer_email': customerEmail!.trim(),
       'delivery_address': deliveryAddress,
       'cashier_id': cashierId,
       'cashier_name': cashierName,
@@ -286,6 +291,7 @@ class OrderModel {
     int? queueNumber,
     String? customerId,
     String? customerName,
+    String? customerEmail,
     String? customerPhone,
     String? deliveryAddress,
     String? cashierId,
@@ -313,6 +319,7 @@ class OrderModel {
       queueNumber: queueNumber ?? this.queueNumber,
       customerId: customerId ?? this.customerId,
       customerName: customerName ?? this.customerName,
+      customerEmail: customerEmail ?? this.customerEmail,
       customerPhone: customerPhone ?? this.customerPhone,
       deliveryAddress: deliveryAddress ?? this.deliveryAddress,
       cashierId: cashierId ?? this.cashierId,

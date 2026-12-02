@@ -1,0 +1,924 @@
+import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+import {
+  corsHeaders,
+  dispatchInvoiceEmailViaResend,
+  InvoiceItemPayload,
+} from "../_shared/invoice_email.ts";
+
+interface ChargeItemInput {
+  id?: string;
+  product_id?: string | null;
+  product_name: string;
+  quantity: number;
+  unit_price: number;
+  subtotal?: number;
+  notes?: string | null;
+}
+
+function getMidtransBaseUrl(): string {
+  const isProd =
+    (Deno.env.get("MIDTRANS_IS_PRODUCTION") || "false").toLowerCase() === "true";
+  return isProd
+    ? "https://api.midtrans.com/v2"
+    : "https://api.sandbox.midtrans.com/v2";
+}
+
+function makeQueueNumber(invoiceNumber: string): string {
+  const match = /(\d+)$/.exec((invoiceNumber || "").trim());
+  if (match) {
+    const num = parseInt(match[1], 10);
+    if (!Number.isNaN(num) && num > 0) {
+      return `#${String(num).padStart(2, "0")}`;
+    }
+  }
+  return "#01";
+}
+
+function sanitizeMidtransOrderId(invoiceNumber: string, orderId: string): string {
+  const cleanInv = (invoiceNumber || "COFFI")
+    .replace(/[^A-Za-z0-9_-]/g, "-")
+    .replace(/-+/g, "-")
+    .slice(0, 28);
+  const shortUuid = (orderId || crypto.randomUUID())
+    .replace(/[^A-Za-z0-9]/g, "")
+    .slice(0, 8);
+  const nonce = crypto.randomUUID().replace(/-/g, "").slice(0, 4);
+  return `${cleanInv}-${shortUuid}-${nonce}`.slice(0, 50);
+}
+
+async function computeSandboxScanSig(
+  orderId: string,
+  serverKey: string,
+): Promise<string> {
+  const bytes = new TextEncoder().encode(`coffi-scan:${orderId}:${serverKey}`);
+  const hashBuf = await crypto.subtle.digest("SHA-256", bytes);
+  return Array.from(new Uint8Array(hashBuf))
+    .map((b) => b.toString(16).padStart(2, "0"))
+    .join("")
+    .slice(0, 12);
+}
+
+async function buildSandboxScanUrl(
+  supabaseUrl: string,
+  orderId: string,
+  serverKey: string,
+): Promise<string> {
+  const sig = await computeSandboxScanSig(orderId, serverKey);
+  const cleanBase = supabaseUrl.replace(/\/+$/, "");
+  return `${cleanBase}/functions/v1/create-midtrans-payment?p=${encodeURIComponent(orderId)}&s=${sig}`;
+}
+
+function formatRupiahText(amount: number): string {
+  const rounded = Math.round(Number(amount) || 0);
+  return `Rp ${rounded.toString().replace(/\B(?=(\d{3})+(?!\d))/g, ".")}`;
+}
+
+async function updateOrderStatusSafe(
+  supabase: ReturnType<typeof createClient>,
+  orderId: string,
+  newStatus: string,
+  nowIso: string,
+) {
+  const { error } = await supabase
+    .from("orders")
+    .update({ status: newStatus, updated_at: nowIso })
+    .eq("id", orderId);
+  if (error) {
+    console.warn(
+      `orders update with updated_at failed (${orderId}), retrying status-only:`,
+      error.message,
+    );
+    const { error: fallbackErr } = await supabase
+      .from("orders")
+      .update({ status: newStatus })
+      .eq("id", orderId);
+    if (fallbackErr) {
+      console.error(
+        `orders status-only update failed (${orderId}):`,
+        fallbackErr.message,
+      );
+    }
+  }
+}
+
+async function markPaidAndEmail(
+  supabase: ReturnType<typeof createClient>,
+  orderId: string,
+  midtransOrderId: string,
+  midtransTxId: string | null,
+  fallbackEmail?: string,
+) {
+  const nowIso = new Date().toISOString();
+
+  // Check if payment already marked paid & emailed (safe against duplicate rows)
+  const { data: existingPayList } = await supabase
+    .from("payments")
+    .select("*")
+    .eq("order_id", orderId)
+    .limit(1);
+  const existingPay = existingPayList?.[0] ?? null;
+
+  // Update payment status to paid
+  const payUpdate: Record<string, unknown> = {
+    payment_status: "paid",
+    paid_at: nowIso,
+    reference_number: midtransOrderId,
+  };
+  if (midtransTxId) payUpdate.midtrans_transaction_id = midtransTxId;
+
+  const { error: payErr } = await supabase
+    .from("payments")
+    .update(payUpdate)
+    .eq("order_id", orderId);
+  if (payErr) {
+    await supabase
+      .from("payments")
+      .update({
+        payment_status: "paid",
+        paid_at: nowIso,
+        reference_number: midtransOrderId,
+      })
+      .eq("order_id", orderId);
+  }
+
+  // Move order from menunggu_validasi -> pending (auto-enters Kitchen KDS)
+  const { data: orderRow } = await supabase
+    .from("orders")
+    .select("*")
+    .eq("id", orderId)
+    .maybeSingle();
+
+  const currentStatus = String(orderRow?.status || "").trim().toLowerCase();
+  if (
+    currentStatus === "menunggu_validasi" ||
+    currentStatus === "waiting_validation"
+  ) {
+    await updateOrderStatusSafe(supabase, orderId, "pending", nowIso);
+  }
+
+  // Send invoice email once if not already sent
+  if (existingPay?.invoice_emailed_at) {
+    return { emailSent: true, emailMessage: "Invoice sudah terkirim sebelumnya." };
+  }
+
+  const rawOrderEmail = (orderRow?.customer_email || "").toString().trim();
+  const rawFallbackEmail = (fallbackEmail || "").toString().trim();
+  const isDummyDemoEmail = (e: string) =>
+    e.toLowerCase().endsWith("@coffi.com");
+
+  const targetEmail =
+    rawFallbackEmail.includes("@") && !isDummyDemoEmail(rawFallbackEmail)
+      ? rawFallbackEmail
+      : rawOrderEmail.includes("@") && !isDummyDemoEmail(rawOrderEmail)
+        ? rawOrderEmail
+        : "";
+
+  if (!targetEmail) {
+    return {
+      emailSent: false,
+      emailMessage:
+        "Email penerima belum diisi dengan email aktif (bukan akun demo @coffi.com).",
+    };
+  }
+
+  const [{ data: rawItems }, { data: products }, { data: storeRow }] =
+    await Promise.all([
+      supabase.from("order_items").select("*").eq("order_id", orderId),
+      supabase.from("products").select("id, name"),
+      supabase.from("store_settings").select("*").limit(1).maybeSingle(),
+    ]);
+
+  const productNameById = new Map<string, string>();
+  for (const p of (products || []) as Array<{ id: string; name: string }>) {
+    productNameById.set(p.id, p.name);
+  }
+
+  const items: InvoiceItemPayload[] = ((rawItems || []) as Array<Record<string, unknown>>).map(
+    (it) => {
+      const pid = it.product_id ? String(it.product_id) : "";
+      const qty = Number(it.quantity) || 1;
+      const unitPrice = Number(it.unit_price) || 0;
+      const subtotal = Number(it.subtotal) || qty * unitPrice;
+      const name =
+        (it.product_name && String(it.product_name).trim()) ||
+        productNameById.get(pid) ||
+        "Menu COFFI";
+      return {
+        product_name: name,
+        quantity: qty,
+        unit_price: unitPrice,
+        subtotal,
+        notes: it.notes ? String(it.notes) : null,
+      };
+    },
+  );
+
+  const invoiceNumber = String(
+    orderRow?.invoice_number || orderRow?.order_number || midtransOrderId,
+  );
+  const subtotalAmount = Number(orderRow?.subtotal_amount ?? orderRow?.subtotal ?? 0);
+  const taxAmount = Number(orderRow?.tax_amount ?? orderRow?.tax ?? 0);
+  const totalAmount = Number(orderRow?.total_amount ?? subtotalAmount + taxAmount);
+  const outletName = String(storeRow?.outlet_name || "COFFI Bekasi");
+  const taxLabel = String(
+    orderRow?.tax_label ||
+      (storeRow?.tax_label
+        ? `${storeRow.tax_label} (${storeRow.tax_rate ?? 11}%)`
+        : "Pajak"),
+  );
+
+  const emailRes = await dispatchInvoiceEmailViaResend({
+    toEmail: targetEmail,
+    outletName,
+    invoiceNumber,
+    queueNumber: makeQueueNumber(invoiceNumber),
+    customerName: String(orderRow?.customer_name || "Pelanggan"),
+    orderType: String(orderRow?.order_type || "dine_in"),
+    paymentMethod: String(existingPay?.payment_method || "qris"),
+    paymentStatus: "paid",
+    createdAtIso: String(orderRow?.created_at || nowIso),
+    subtotalAmount,
+    taxLabel,
+    taxAmount,
+    totalAmount,
+    orderNotes: orderRow?.notes ? String(orderRow.notes) : null,
+    items,
+  });
+
+  if (emailRes.sent) {
+    await supabase
+      .from("payments")
+      .update({ invoice_emailed_at: new Date().toISOString() })
+      .eq("order_id", orderId);
+  }
+
+  return { emailSent: emailRes.sent, emailMessage: emailRes.message };
+}
+
+Deno.serve(async (req: Request) => {
+  if (req.method === "OPTIONS") {
+    return new Response("ok", { headers: corsHeaders });
+  }
+
+  try {
+    const serverKey = (Deno.env.get("MIDTRANS_SERVER_KEY") || "").trim();
+    if (!serverKey) {
+      return new Response(
+        JSON.stringify({
+          error:
+            "MIDTRANS_SERVER_KEY belum diatur di Supabase Edge Function Secrets.",
+        }),
+        { status: 500, headers: { ...corsHeaders, "Content-Type": "application/json" } },
+      );
+    }
+
+    const supabaseUrl = Deno.env.get("SUPABASE_URL") || "";
+    const serviceRoleKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") || "";
+    const supabase = createClient(supabaseUrl, serviceRoleKey);
+    const authHeader = `Basic ${btoa(`${serverKey}:`)}`;
+    const midtransBase = getMidtransBaseUrl();
+    const isSandbox = midtransBase.includes("sandbox");
+
+    // ------------------------------------------------------------------
+    // GET: REAL PHONE CAMERA SCAN-TO-PAY (STRICTLY SANDBOX-ONLY!)
+    // Scanning the QRIS on screen with any phone camera opens this link,
+    // settles the payment, fires Supabase Realtime to the app, and emails invoice.
+    // ------------------------------------------------------------------
+    if (req.method === "HEAD") {
+      return new Response(null, { status: 200, headers: corsHeaders });
+    }
+
+    if (req.method === "GET") {
+      if (!isSandbox) {
+        return new Response(
+          "Simulasi scan kamera hanya aktif di mode Midtrans Sandbox.",
+          {
+            status: 403,
+            headers: { "Content-Type": "text/plain; charset=utf-8" },
+          },
+        );
+      }
+
+      const url = new URL(req.url);
+      const orderId = (url.searchParams.get("p") || "").trim();
+      const sig = (url.searchParams.get("s") || "").trim();
+
+      if (!orderId || !sig) {
+        return new Response("QRIS COFFI tidak valid atau tidak lengkap.", {
+          status: 400,
+          headers: { "Content-Type": "text/plain; charset=utf-8" },
+        });
+      }
+
+      const expectedSig = await computeSandboxScanSig(orderId, serverKey);
+      if (sig !== expectedSig) {
+        return new Response("Tanda tangan QRIS tidak valid.", {
+          status: 403,
+          headers: { "Content-Type": "text/plain; charset=utf-8" },
+        });
+      }
+
+      const [{ data: orderRow }, { data: payRows }, { data: storeRow }] =
+        await Promise.all([
+          supabase.from("orders").select("*").eq("id", orderId).maybeSingle(),
+          supabase
+            .from("payments")
+            .select("*")
+            .eq("order_id", orderId)
+            .limit(1),
+          supabase.from("store_settings").select("outlet_name").limit(1).maybeSingle(),
+        ]);
+      const payRow = payRows?.[0] ?? null;
+
+      if (!orderRow) {
+        return new Response("Pesanan tidak ditemukan.", {
+          status: 404,
+          headers: { "Content-Type": "text/plain; charset=utf-8" },
+        });
+      }
+
+      const resolvedRef = String(
+        payRow?.midtrans_order_id ||
+          payRow?.reference_number ||
+          `SANDBOX-${orderId.slice(0, 8).toUpperCase()}`,
+      );
+      const camTxId = `sandbox-cam-${crypto.randomUUID().slice(0, 12)}`;
+
+      const emailRes = await markPaidAndEmail(
+        supabase,
+        orderId,
+        resolvedRef,
+        camTxId,
+        orderRow?.customer_email ? String(orderRow.customer_email) : "",
+      );
+
+      const outletName = String(storeRow?.outlet_name || "COFFI Bekasi");
+      const invoiceNo = String(
+        orderRow?.invoice_number || orderRow?.order_number || resolvedRef,
+      );
+      const queueNo = makeQueueNumber(invoiceNo);
+      const customerName = String(orderRow?.customer_name || "Pelanggan");
+      const totalAmount = Number(orderRow?.total_amount || payRow?.amount_paid || 0);
+      const targetEmail = String(orderRow?.customer_email || "").trim();
+
+      const emailLine = emailRes.sent && targetEmail
+        ? `Invoice digital telah dikirim ke:\n${targetEmail}`
+        : "Struk digital telah dibuka di aplikasi COFFI.";
+
+      const receiptText = [
+        "========================================",
+        "         PEMBAYARAN BERHASIL ✓",
+        `             ${outletName}`,
+        "========================================",
+        "",
+        `No. Invoice : ${invoiceNo}`,
+        `No. Antrean : ${queueNo}`,
+        `Pemesan     : ${customerName}`,
+        `Total Bayar : ${formatRupiahText(totalAmount)}`,
+        `Metode      : QRIS (Midtrans Sandbox)`,
+        `Status      : LUNAS`,
+        "",
+        "----------------------------------------",
+        "Aplikasi COFFI otomatis menampilkan",
+        "Struk Lunas & mengirim pesanan ke dapur.",
+        "",
+        emailLine,
+        "----------------------------------------",
+        "Anda dapat menutup halaman ini sekarang.",
+      ].join("\n");
+
+      return new Response(receiptText, {
+        status: 200,
+        headers: {
+          "Content-Type": "text/plain; charset=utf-8",
+          "Cache-Control": "no-store",
+        },
+      });
+    }
+
+    const body = await req.json();
+    const action = String(body?.action || "charge");
+
+    // ------------------------------------------------------------------
+    // ACTION 0: GET SANDBOX CAMERA SCAN URL FOR EXISTING PENDING ORDER
+    // ------------------------------------------------------------------
+    if (action === "sandbox_scan_url") {
+      if (!isSandbox) {
+        return new Response(
+          JSON.stringify({ is_sandbox: false, sandbox_scan_url: null }),
+          { status: 200, headers: { ...corsHeaders, "Content-Type": "application/json" } },
+        );
+      }
+      const orderId = String(body?.order_id || "").trim();
+      if (!orderId) {
+        return new Response(
+          JSON.stringify({ error: "order_id wajib diisi." }),
+          { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } },
+        );
+      }
+      const scanUrl = await buildSandboxScanUrl(supabaseUrl, orderId, serverKey);
+      return new Response(
+        JSON.stringify({ is_sandbox: true, sandbox_scan_url: scanUrl }),
+        { status: 200, headers: { ...corsHeaders, "Content-Type": "application/json" } },
+      );
+    }
+
+    // ------------------------------------------------------------------
+    // ACTION 1: CHECK STATUS DIRECTLY FROM MIDTRANS CORE API
+    // ------------------------------------------------------------------
+    if (action === "check_status") {
+      const orderId = String(body?.order_id || "").trim();
+      const midtransOrderId = String(body?.midtrans_order_id || "").trim();
+      const customerEmail = String(body?.customer_email || "").trim();
+
+      if (!midtransOrderId || !orderId) {
+        return new Response(
+          JSON.stringify({ error: "order_id dan midtrans_order_id wajib diisi." }),
+          { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } },
+        );
+      }
+
+      const statusRes = await fetch(
+        `${midtransBase}/${encodeURIComponent(midtransOrderId)}/status`,
+        {
+          method: "GET",
+          headers: {
+            Accept: "application/json",
+            Authorization: authHeader,
+          },
+        },
+      );
+      const statusJson = await statusRes.json();
+      const txStatus = String(statusJson?.transaction_status || "pending").toLowerCase();
+      const fraudStatus = String(statusJson?.fraud_status || "accept").toLowerCase();
+
+      const isPaid =
+        txStatus === "settlement" ||
+        (txStatus === "capture" && fraudStatus === "accept");
+      const isFailed =
+        txStatus === "expire" || txStatus === "cancel" || txStatus === "deny";
+
+      let emailSent = false;
+      let emailMessage = "";
+
+      if (isPaid) {
+        const res = await markPaidAndEmail(
+          supabase,
+          orderId,
+          midtransOrderId,
+          statusJson?.transaction_id ? String(statusJson.transaction_id) : null,
+          customerEmail,
+        );
+        emailSent = res.emailSent;
+        emailMessage = res.emailMessage;
+      } else if (isFailed) {
+        await supabase
+          .from("payments")
+          .update({ payment_status: "failed" })
+          .eq("order_id", orderId);
+        await updateOrderStatusSafe(
+          supabase,
+          orderId,
+          "dibatalkan",
+          new Date().toISOString(),
+        );
+      }
+
+      return new Response(
+        JSON.stringify({
+          transaction_status: txStatus,
+          is_paid: isPaid,
+          is_failed: isFailed,
+          email_sent: emailSent,
+          email_message: emailMessage,
+          raw_status_message: statusJson?.status_message || null,
+        }),
+        { status: 200, headers: { ...corsHeaders, "Content-Type": "application/json" } },
+      );
+    }
+
+    // ------------------------------------------------------------------
+    // ACTION 1B: 1-CLICK SANDBOX SETTLEMENT (STRICTLY SANDBOX-ONLY!)
+    // ------------------------------------------------------------------
+    if (action === "simulate_sandbox_pay") {
+      if (!midtransBase.includes("sandbox")) {
+        return new Response(
+          JSON.stringify({
+            error:
+              "Simulasi pembayaran 1-klik hanya diperbolehkan di mode Midtrans Sandbox.",
+          }),
+          { status: 403, headers: { ...corsHeaders, "Content-Type": "application/json" } },
+        );
+      }
+
+      const orderId = String(body?.order_id || "").trim();
+      const midtransOrderId = String(body?.midtrans_order_id || "").trim();
+      const customerEmail = String(body?.customer_email || "").trim();
+
+      if (!orderId) {
+        return new Response(
+          JSON.stringify({ error: "order_id wajib diisi." }),
+          { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } },
+        );
+      }
+
+      if (
+        customerEmail.includes("@") &&
+        !customerEmail.toLowerCase().endsWith("@coffi.com")
+      ) {
+        await supabase
+          .from("orders")
+          .update({ customer_email: customerEmail })
+          .eq("id", orderId);
+      }
+
+      const resolvedRef =
+        midtransOrderId || `SANDBOX-${orderId.slice(0, 8).toUpperCase()}`;
+      const simTxId = `sandbox-sim-${crypto.randomUUID().slice(0, 12)}`;
+
+      const res = await markPaidAndEmail(
+        supabase,
+        orderId,
+        resolvedRef,
+        simTxId,
+        customerEmail,
+      );
+
+      return new Response(
+        JSON.stringify({
+          transaction_status: "settlement",
+          is_paid: true,
+          is_failed: false,
+          simulated: true,
+          email_sent: res.emailSent,
+          email_message: res.emailMessage,
+        }),
+        { status: 200, headers: { ...corsHeaders, "Content-Type": "application/json" } },
+      );
+    }
+
+    // ------------------------------------------------------------------
+    // ACTION 2: CREATE MIDTRANS CORE API CHARGE (QRIS OR BANK TRANSFER VA)
+    // ------------------------------------------------------------------
+    const orderId = String(body?.order_id || "").trim();
+    const invoiceNumber = String(body?.invoice_number || "").trim();
+    const grossAmount = Math.round(Number(body?.gross_amount || 0));
+    const paymentType = String(body?.payment_type || "qris").toLowerCase();
+    const bank = String(body?.bank || "bca").toLowerCase();
+    const customerName = String(body?.customer_name || "Pelanggan").trim();
+    const customerEmail = String(body?.customer_email || "").trim();
+    const rawItems = Array.isArray(body?.items)
+      ? (body.items as ChargeItemInput[])
+      : [];
+    const taxAmount = Math.round(Number(body?.tax_amount || 0));
+
+    if (!orderId || grossAmount <= 0) {
+      return new Response(
+        JSON.stringify({ error: "order_id dan gross_amount (> 0) wajib diisi." }),
+        { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } },
+      );
+    }
+
+    // Check existing payment row first to avoid duplicate Midtrans charges & HTTP 409 conflicts
+    const { data: existingChargeRows } = await supabase
+      .from("payments")
+      .select("*")
+      .eq("order_id", orderId)
+      .limit(1);
+    const existingChargeRow = existingChargeRows?.[0] ?? null;
+
+    if (
+      existingChargeRow &&
+      String(existingChargeRow.payment_status || "").toLowerCase() === "paid"
+    ) {
+      // Self-heal any previously paid order whose status got stuck on menunggu_validasi
+      const { data: stuckOrder } = await supabase
+        .from("orders")
+        .select("status")
+        .eq("id", orderId)
+        .maybeSingle();
+      const stuckStatus = String(stuckOrder?.status || "").trim().toLowerCase();
+      if (
+        stuckStatus === "menunggu_validasi" ||
+        stuckStatus === "waiting_validation"
+      ) {
+        await updateOrderStatusSafe(
+          supabase,
+          orderId,
+          "pending",
+          new Date().toISOString(),
+        );
+      }
+      return new Response(
+        JSON.stringify({
+          order_id: orderId,
+          midtrans_order_id:
+            existingChargeRow.midtrans_order_id ||
+            existingChargeRow.reference_number ||
+            null,
+          transaction_id: existingChargeRow.midtrans_transaction_id || null,
+          transaction_status: "settlement",
+          already_paid: true,
+          payment_type: existingChargeRow.payment_method || paymentType,
+          gross_amount: grossAmount,
+          qr_string: existingChargeRow.qr_string || null,
+          qr_url: existingChargeRow.qr_url || null,
+          va_number: existingChargeRow.va_number || null,
+          bank_name: existingChargeRow.bank_name || null,
+          expires_at: existingChargeRow.expires_at || null,
+          is_sandbox: isSandbox,
+          sandbox_scan_url: null,
+        }),
+        { status: 200, headers: { ...corsHeaders, "Content-Type": "application/json" } },
+      );
+    }
+
+    const wantsTransfer =
+      paymentType === "transfer" || paymentType === "bank_transfer";
+    const existingHasPayload = wantsTransfer
+      ? Boolean(existingChargeRow?.va_number)
+      : Boolean(existingChargeRow?.qr_string || existingChargeRow?.qr_url);
+    const existingExpiryMs = existingChargeRow?.expires_at
+      ? Date.parse(String(existingChargeRow.expires_at))
+      : NaN;
+    const existingStillValid =
+      !Number.isNaN(existingExpiryMs) && existingExpiryMs > Date.now() + 60_000;
+
+    if (
+      existingChargeRow &&
+      String(existingChargeRow.payment_status || "").toLowerCase() === "pending" &&
+      existingHasPayload &&
+      existingStillValid
+    ) {
+      const reusedScanUrl = isSandbox
+        ? await buildSandboxScanUrl(supabaseUrl, orderId, serverKey)
+        : null;
+      return new Response(
+        JSON.stringify({
+          order_id: orderId,
+          midtrans_order_id:
+            existingChargeRow.midtrans_order_id ||
+            existingChargeRow.reference_number ||
+            null,
+          transaction_id: existingChargeRow.midtrans_transaction_id || null,
+          transaction_status: "pending",
+          payment_type: existingChargeRow.payment_method || paymentType,
+          gross_amount: grossAmount,
+          qr_string: existingChargeRow.qr_string || null,
+          qr_url: existingChargeRow.qr_url || null,
+          va_number: existingChargeRow.va_number || null,
+          bank_name: existingChargeRow.bank_name || null,
+          expires_at: existingChargeRow.expires_at || null,
+          is_sandbox: isSandbox,
+          sandbox_scan_url: reusedScanUrl,
+          simulator_url: isSandbox
+            ? wantsTransfer
+              ? "https://simulator.sandbox.midtrans.com/"
+              : "https://simulator.sandbox.midtrans.com/v2/qris/index"
+            : null,
+        }),
+        { status: 200, headers: { ...corsHeaders, "Content-Type": "application/json" } },
+      );
+    }
+
+    const midtransOrderId = sanitizeMidtransOrderId(invoiceNumber, orderId);
+
+    // Build exact item_details so sum(price * qty) === gross_amount
+    const itemDetails: Array<{
+      id: string;
+      price: number;
+      quantity: number;
+      name: string;
+    }> = [];
+    let runningSum = 0;
+
+    rawItems.forEach((item, idx) => {
+      const qty = Math.max(1, Math.round(Number(item.quantity) || 1));
+      const price = Math.max(0, Math.round(Number(item.unit_price) || 0));
+      runningSum += price * qty;
+      itemDetails.push({
+        id: String(item.product_id || item.id || `item-${idx + 1}`).slice(0, 50),
+        price,
+        quantity: qty,
+        name: String(item.product_name || "Menu COFFI").slice(0, 50),
+      });
+    });
+
+    if (taxAmount > 0) {
+      runningSum += taxAmount;
+      itemDetails.push({
+        id: "TAX",
+        price: taxAmount,
+        quantity: 1,
+        name: "Pajak (PB1/PPN)",
+      });
+    }
+
+    const diff = grossAmount - runningSum;
+    if (diff !== 0 && itemDetails.length > 0) {
+      itemDetails.push({
+        id: "ADJUSTMENT",
+        price: diff,
+        quantity: 1,
+        name: "Pembulatan",
+      });
+    }
+
+    const chargePayload: Record<string, unknown> = {
+      transaction_details: {
+        order_id: midtransOrderId,
+        gross_amount: grossAmount,
+      },
+      custom_expiry: {
+        expiry_duration: 15,
+        unit: "minute",
+      },
+      customer_details: {
+        first_name: customerName.slice(0, 50),
+        ...(customerEmail.includes("@") ? { email: customerEmail } : {}),
+      },
+      ...(itemDetails.length > 0 ? { item_details: itemDetails } : {}),
+    };
+
+    if (paymentType === "transfer" || paymentType === "bank_transfer") {
+      if (bank === "mandiri") {
+        chargePayload.payment_type = "echannel";
+        chargePayload.echannel = {
+          bill_info1: "Pembayaran COFFI",
+          bill_info2: invoiceNumber || midtransOrderId,
+        };
+      } else {
+        const supportedBank = ["bca", "bni", "bri", "cimb"].includes(bank)
+          ? bank
+          : "bca";
+        chargePayload.payment_type = "bank_transfer";
+        chargePayload.bank_transfer = { bank: supportedBank };
+      }
+    } else {
+      chargePayload.payment_type = "qris";
+      chargePayload.qris = { acquirer: "gopay" };
+    }
+
+    const midtransRes = await fetch(`${midtransBase}/charge`, {
+      method: "POST",
+      headers: {
+        Accept: "application/json",
+        "Content-Type": "application/json",
+        Authorization: authHeader,
+      },
+      body: JSON.stringify(chargePayload),
+    });
+
+    const chargeJson = await midtransRes.json();
+    const statusCode = String(chargeJson?.status_code || "");
+
+    if (!midtransRes.ok || (statusCode !== "201" && statusCode !== "200")) {
+      console.error("Midtrans charge error:", chargeJson);
+      return new Response(
+        JSON.stringify({
+          error:
+            chargeJson?.status_message ||
+            "Gagal membuat transaksi Midtrans Core API.",
+          details: chargeJson,
+        }),
+        { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } },
+      );
+    }
+
+    // Parse QRIS string/url or VA number from Midtrans Core API response
+    const actions = Array.isArray(chargeJson?.actions)
+      ? (chargeJson.actions as Array<{ name?: string; url?: string }>)
+      : [];
+    const qrAction = actions.find(
+      (a) => a.name === "generate-qr-code-v2" || a.name === "generate-qr-code",
+    );
+    const qrUrl = qrAction?.url || null;
+    const qrString = chargeJson?.qr_string ? String(chargeJson.qr_string) : null;
+
+    let vaNumber: string | null = null;
+    let resolvedBank: string | null = null;
+    if (Array.isArray(chargeJson?.va_numbers) && chargeJson.va_numbers.length > 0) {
+      vaNumber = String(chargeJson.va_numbers[0].va_number || "");
+      resolvedBank = String(chargeJson.va_numbers[0].bank || bank).toUpperCase();
+    } else if (chargeJson?.bill_key) {
+      vaNumber = `${chargeJson.biller_code || ""} ${chargeJson.bill_key}`.trim();
+      resolvedBank = "MANDIRI";
+    } else if (chargeJson?.permata_va_number) {
+      vaNumber = String(chargeJson.permata_va_number);
+      resolvedBank = "PERMATA";
+    }
+
+    const expiryTimeRaw = chargeJson?.expiry_time
+      ? String(chargeJson.expiry_time)
+      : null;
+    // Midtrans returns "YYYY-MM-DD HH:mm:ss" in WIB (+07:00)
+    const expiresAtIso = expiryTimeRaw
+      ? expiryTimeRaw.includes("T")
+        ? expiryTimeRaw
+        : `${expiryTimeRaw.replace(" ", "T")}+07:00`
+      : new Date(Date.now() + 15 * 60 * 1000).toISOString();
+
+    const transactionId = chargeJson?.transaction_id
+      ? String(chargeJson.transaction_id)
+      : null;
+
+    // Persist Midtrans payment details & customer_email safely into Supabase
+    if (customerEmail.includes("@")) {
+      await supabase
+        .from("orders")
+        .update({ customer_email: customerEmail })
+        .eq("id", orderId);
+    }
+
+    const paymentMetaUpdate: Record<string, unknown> = {
+      payment_status: "pending",
+      reference_number: midtransOrderId,
+      midtrans_order_id: midtransOrderId,
+      midtrans_transaction_id: transactionId,
+      qr_string: qrString,
+      qr_url: qrUrl,
+      va_number: vaNumber,
+      bank_name: resolvedBank,
+      expires_at: expiresAtIso,
+    };
+
+    const { data: existingPayRows } = await supabase
+      .from("payments")
+      .select("id")
+      .eq("order_id", orderId)
+      .limit(1);
+    const existingPayRow = existingPayRows?.[0] ?? null;
+
+    if (existingPayRow?.id) {
+      const { error: updatePayErr } = await supabase
+        .from("payments")
+        .update(paymentMetaUpdate)
+        .eq("order_id", orderId);
+      if (updatePayErr) {
+        await supabase
+          .from("payments")
+          .update({
+            payment_status: "pending",
+            reference_number: midtransOrderId,
+          })
+          .eq("order_id", orderId);
+      }
+    } else {
+      const normalizedMethod =
+        paymentType === "transfer" || paymentType === "bank_transfer"
+          ? "transfer"
+          : "qris";
+      const { error: insertPayErr } = await supabase.from("payments").insert({
+        order_id: orderId,
+        payment_method: normalizedMethod,
+        amount_paid: grossAmount,
+        change_amount: 0,
+        ...paymentMetaUpdate,
+      });
+      if (insertPayErr) {
+        await supabase.from("payments").insert({
+          order_id: orderId,
+          payment_method: normalizedMethod,
+          amount_paid: grossAmount,
+          change_amount: 0,
+          payment_status: "pending",
+          reference_number: midtransOrderId,
+        });
+      }
+    }
+
+    const sandboxScanUrl = isSandbox
+      ? await buildSandboxScanUrl(supabaseUrl, orderId, serverKey)
+      : null;
+
+    return new Response(
+      JSON.stringify({
+        order_id: orderId,
+        midtrans_order_id: midtransOrderId,
+        transaction_id: transactionId,
+        transaction_status: chargeJson?.transaction_status || "pending",
+        payment_type: chargeJson?.payment_type || paymentType,
+        gross_amount: grossAmount,
+        qr_string: qrString,
+        qr_url: qrUrl,
+        va_number: vaNumber,
+        bank_name: resolvedBank,
+        expires_at: expiresAtIso,
+        is_sandbox: isSandbox,
+        sandbox_scan_url: sandboxScanUrl,
+        simulator_url: isSandbox
+          ? paymentType === "transfer" || paymentType === "bank_transfer"
+            ? "https://simulator.sandbox.midtrans.com/"
+            : "https://simulator.sandbox.midtrans.com/v2/qris/index"
+          : null,
+      }),
+      { status: 200, headers: { ...corsHeaders, "Content-Type": "application/json" } },
+    );
+  } catch (err) {
+    console.error("create-midtrans-payment fatal error:", err);
+    return new Response(
+      JSON.stringify({ error: err instanceof Error ? err.message : String(err) }),
+      { status: 500, headers: { ...corsHeaders, "Content-Type": "application/json" } },
+    );
+  }
+});
