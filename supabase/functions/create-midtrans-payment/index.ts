@@ -59,14 +59,117 @@ async function computeSandboxScanSig(
     .slice(0, 12);
 }
 
+const DEFAULT_SANDBOX_PAY_PAGE_URL =
+  "https://wvionn.github.io/COFFI/pay.html";
+
+function getSandboxPayPageBaseUrl(): string {
+  const custom = (Deno.env.get("SANDBOX_PAY_PAGE_URL") || "").trim();
+  return custom || DEFAULT_SANDBOX_PAY_PAGE_URL;
+}
+
 async function buildSandboxScanUrl(
-  supabaseUrl: string,
+  _supabaseUrl: string,
   orderId: string,
   serverKey: string,
 ): Promise<string> {
   const sig = await computeSandboxScanSig(orderId, serverKey);
-  const cleanBase = supabaseUrl.replace(/\/+$/, "");
-  return `${cleanBase}/functions/v1/create-midtrans-payment?p=${encodeURIComponent(orderId)}&s=${sig}`;
+  const payBase = getSandboxPayPageBaseUrl().replace(/\?+$/, "");
+  const sep = payBase.includes("?") ? "&" : "?";
+  return `${payBase}${sep}p=${encodeURIComponent(orderId)}&s=${sig}`;
+}
+
+async function loadScanOrderSummary(
+  supabase: ReturnType<typeof createClient>,
+  orderId: string,
+) {
+  const [{ data: orderRow }, { data: payRows }, { data: rawItems }, { data: products }, { data: storeRow }] =
+    await Promise.all([
+      supabase.from("orders").select("*").eq("id", orderId).maybeSingle(),
+      supabase.from("payments").select("*").eq("order_id", orderId).limit(1),
+      supabase.from("order_items").select("*").eq("order_id", orderId),
+      supabase.from("products").select("id, name"),
+      supabase.from("store_settings").select("*").limit(1).maybeSingle(),
+    ]);
+
+  if (!orderRow) return null;
+  const payRow = payRows?.[0] ?? null;
+
+  const productNameById = new Map<string, string>();
+  for (const p of (products || []) as Array<{ id: string; name: string }>) {
+    productNameById.set(p.id, p.name);
+  }
+
+  const items: InvoiceItemPayload[] = ((rawItems || []) as Array<Record<string, unknown>>).map(
+    (it) => {
+      const pid = it.product_id ? String(it.product_id) : "";
+      const qty = Number(it.quantity) || 1;
+      const unitPrice = Number(it.unit_price) || 0;
+      const subtotal = Number(it.subtotal) || qty * unitPrice;
+      const name =
+        (it.product_name && String(it.product_name).trim()) ||
+        productNameById.get(pid) ||
+        "Menu COFFI";
+      return {
+        product_name: name,
+        quantity: qty,
+        unit_price: unitPrice,
+        subtotal,
+        notes: it.notes ? String(it.notes) : null,
+      };
+    },
+  );
+
+  const invoiceNumber = String(
+    orderRow.invoice_number ||
+      orderRow.order_number ||
+      payRow?.midtrans_order_id ||
+      `COFFI-${orderId.slice(0, 8).toUpperCase()}`,
+  );
+  const subtotalAmount = Number(
+    orderRow.subtotal_amount ?? orderRow.subtotal ?? 0,
+  );
+  const taxAmount = Number(orderRow.tax_amount ?? orderRow.tax ?? 0);
+  const totalAmount = Number(
+    orderRow.total_amount ?? payRow?.amount_paid ?? subtotalAmount + taxAmount,
+  );
+  const outletName = String(storeRow?.outlet_name || "COFFI Bekasi");
+  const taxLabel = String(
+    orderRow.tax_label ||
+      (storeRow?.tax_label
+        ? `${storeRow.tax_label} (${storeRow.tax_rate ?? 11}%)`
+        : "PPN (11%)"),
+  );
+  const payStatus = String(payRow?.payment_status || "").toLowerCase();
+  const orderStatus = String(orderRow.status || "").toLowerCase();
+  const isPaid =
+    payStatus === "paid" ||
+    (orderStatus !== "menunggu_validasi" &&
+      orderStatus !== "waiting_validation" &&
+      orderStatus !== "dibatalkan");
+
+  return {
+    order_id: orderId,
+    outlet_name: outletName,
+    invoice_number: invoiceNumber,
+    queue_number: makeQueueNumber(invoiceNumber),
+    customer_name: String(orderRow.customer_name || "Pelanggan"),
+    customer_email: String(orderRow.customer_email || "").trim(),
+    order_type: String(orderRow.order_type || "dine_in"),
+    payment_method: String(payRow?.payment_method || "qris"),
+    midtrans_order_id:
+      payRow?.midtrans_order_id ||
+      payRow?.reference_number ||
+      `SANDBOX-${orderId.slice(0, 8).toUpperCase()}`,
+    subtotal_amount: subtotalAmount,
+    tax_label: taxLabel,
+    tax_amount: taxAmount,
+    total_amount: totalAmount,
+    is_paid: isPaid,
+    invoice_emailed: Boolean(payRow?.invoice_emailed_at),
+    created_at: String(orderRow.created_at || new Date().toISOString()),
+    paid_at: payRow?.paid_at ? String(payRow.paid_at) : null,
+    items,
+  };
 }
 
 function formatRupiahText(amount: number): string {
@@ -345,7 +448,7 @@ Deno.serve(async (req: Request) => {
       );
       const camTxId = `sandbox-cam-${crypto.randomUUID().slice(0, 12)}`;
 
-      const emailRes = await markPaidAndEmail(
+      await markPaidAndEmail(
         supabase,
         orderId,
         resolvedRef,
@@ -353,55 +456,121 @@ Deno.serve(async (req: Request) => {
         orderRow?.customer_email ? String(orderRow.customer_email) : "",
       );
 
-      const outletName = String(storeRow?.outlet_name || "COFFI Bekasi");
-      const invoiceNo = String(
-        orderRow?.invoice_number || orderRow?.order_number || resolvedRef,
-      );
-      const queueNo = makeQueueNumber(invoiceNo);
-      const customerName = String(orderRow?.customer_name || "Pelanggan");
-      const totalAmount = Number(orderRow?.total_amount || payRow?.amount_paid || 0);
-      const targetEmail = String(orderRow?.customer_email || "").trim();
-
-      const emailLine = emailRes.sent && targetEmail
-        ? `Invoice digital telah dikirim ke:\n${targetEmail}`
-        : "Struk digital telah dibuka di aplikasi COFFI.";
-
-      const receiptText = [
-        "========================================",
-        "         PEMBAYARAN BERHASIL ✓",
-        `             ${outletName}`,
-        "========================================",
-        "",
-        `No. Invoice : ${invoiceNo}`,
-        `No. Antrean : ${queueNo}`,
-        `Pemesan     : ${customerName}`,
-        `Total Bayar : ${formatRupiahText(totalAmount)}`,
-        `Metode      : QRIS (Midtrans Sandbox)`,
-        `Status      : LUNAS`,
-        "",
-        "----------------------------------------",
-        "Aplikasi COFFI otomatis menampilkan",
-        "Struk Lunas & mengirim pesanan ke dapur.",
-        "",
-        emailLine,
-        "----------------------------------------",
-        "Anda dapat menutup halaman ini sekarang.",
-      ].join("\n");
-
-      return new Response(receiptText, {
-        status: 200,
-        headers: {
-          "Content-Type": "text/plain; charset=utf-8",
-          "Cache-Control": "no-store",
-        },
-      });
+      const redirectUrl = await buildSandboxScanUrl(supabaseUrl, orderId, serverKey);
+      return Response.redirect(redirectUrl, 302);
     }
 
     const body = await req.json();
     const action = String(body?.action || "charge");
 
     // ------------------------------------------------------------------
-    // ACTION 0: GET SANDBOX CAMERA SCAN URL FOR EXISTING PENDING ORDER
+    // ACTION 0A: GET ORDER DETAILS FOR MOBILE QRIS PAYMENT UI (SANDBOX-ONLY)
+    // ------------------------------------------------------------------
+    if (action === "get_scan_order") {
+      if (!isSandbox) {
+        return new Response(
+          JSON.stringify({
+            error: "Halaman pembayaran Sandbox hanya aktif di mode Sandbox.",
+          }),
+          { status: 403, headers: { ...corsHeaders, "Content-Type": "application/json" } },
+        );
+      }
+
+      const orderId = String(body?.order_id || "").trim();
+      const sig = String(body?.sig || "").trim();
+      if (!orderId || !sig) {
+        return new Response(
+          JSON.stringify({ error: "Parameter QRIS tidak lengkap." }),
+          { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } },
+        );
+      }
+
+      const expectedSig = await computeSandboxScanSig(orderId, serverKey);
+      if (sig !== expectedSig) {
+        return new Response(
+          JSON.stringify({ error: "Tanda tangan QRIS tidak valid." }),
+          { status: 403, headers: { ...corsHeaders, "Content-Type": "application/json" } },
+        );
+      }
+
+      const summary = await loadScanOrderSummary(supabase, orderId);
+      if (!summary) {
+        return new Response(
+          JSON.stringify({ error: "Pesanan tidak ditemukan." }),
+          { status: 404, headers: { ...corsHeaders, "Content-Type": "application/json" } },
+        );
+      }
+
+      return new Response(JSON.stringify(summary), {
+        status: 200,
+        headers: { ...corsHeaders, "Content-Type": "application/json" },
+      });
+    }
+
+    // ------------------------------------------------------------------
+    // ACTION 0B: CONFIRM PAYMENT FROM MOBILE QRIS UI (SANDBOX-ONLY)
+    // ------------------------------------------------------------------
+    if (action === "confirm_sandbox_scan") {
+      if (!isSandbox) {
+        return new Response(
+          JSON.stringify({
+            error: "Konfirmasi pembayaran Sandbox hanya aktif di mode Sandbox.",
+          }),
+          { status: 403, headers: { ...corsHeaders, "Content-Type": "application/json" } },
+        );
+      }
+
+      const orderId = String(body?.order_id || "").trim();
+      const sig = String(body?.sig || "").trim();
+      const walletName = String(body?.wallet_name || "GoPay").trim().slice(0, 32);
+
+      if (!orderId || !sig) {
+        return new Response(
+          JSON.stringify({ error: "Parameter QRIS tidak lengkap." }),
+          { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } },
+        );
+      }
+
+      const expectedSig = await computeSandboxScanSig(orderId, serverKey);
+      if (sig !== expectedSig) {
+        return new Response(
+          JSON.stringify({ error: "Tanda tangan QRIS tidak valid." }),
+          { status: 403, headers: { ...corsHeaders, "Content-Type": "application/json" } },
+        );
+      }
+
+      const existingSummary = await loadScanOrderSummary(supabase, orderId);
+      if (!existingSummary) {
+        return new Response(
+          JSON.stringify({ error: "Pesanan tidak ditemukan." }),
+          { status: 404, headers: { ...corsHeaders, "Content-Type": "application/json" } },
+        );
+      }
+
+      const camTxId = `sandbox-qris-${crypto.randomUUID().slice(0, 12)}`;
+      const emailRes = await markPaidAndEmail(
+        supabase,
+        orderId,
+        String(existingSummary.midtrans_order_id),
+        camTxId,
+        existingSummary.customer_email,
+      );
+
+      return new Response(
+        JSON.stringify({
+          ...existingSummary,
+          is_paid: true,
+          wallet_name: walletName,
+          paid_at: new Date().toISOString(),
+          email_sent: emailRes.sent,
+          email_message: emailRes.message,
+        }),
+        { status: 200, headers: { ...corsHeaders, "Content-Type": "application/json" } },
+      );
+    }
+
+    // ------------------------------------------------------------------
+    // ACTION 0C: GET SANDBOX CAMERA SCAN URL FOR EXISTING PENDING ORDER
     // ------------------------------------------------------------------
     if (action === "sandbox_scan_url") {
       if (!isSandbox) {

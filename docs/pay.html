@@ -1,0 +1,1158 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <meta name="theme-color" content="#38220F" />
+  <title>COFFI Pay — Pembayaran QRIS</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      --coffee-950: #231408;
+      --coffee-900: #38220F;
+      --coffee-800: #4F3117;
+      --coffee-700: #6B4423;
+      --hazelnut: #8C7769;
+      --hazelnut-soft: #B59E8E;
+      --cream-page: #F3ECE4;
+      --cream-card: #FAF6F2;
+      --border-warm: #EADBCE;
+      --emerald-600: #16A34A;
+      --emerald-700: #15803D;
+      --mint-50: #ECFDF5;
+      --mint-200: #A7F3D0;
+      --amber-50: #FFFBEB;
+      --amber-700: #B45309;
+      --red-600: #DC2626;
+      --white: #FFFFFF;
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    body {
+      font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+      background:
+        radial-gradient(circle at top right, rgba(214, 194, 178, 0.45), transparent 46%),
+        radial-gradient(circle at bottom left, rgba(56, 34, 15, 0.08), transparent 44%),
+        var(--cream-page);
+      color: var(--coffee-900);
+      min-height: 100dvh;
+      display: flex;
+      justify-content: center;
+      align-items: flex-start;
+      padding: 0;
+    }
+
+    .app-shell {
+      width: 100%;
+      max-width: 440px;
+      min-height: 100dvh;
+      background: var(--cream-card);
+      position: relative;
+      display: flex;
+      flex-direction: column;
+      overflow-x: hidden;
+    }
+
+    @media (min-width: 480px) {
+      body {
+        padding: 24px 16px;
+        align-items: center;
+      }
+      .app-shell {
+        min-height: auto;
+        border-radius: 32px;
+        box-shadow: 0 24px 64px rgba(35, 20, 8, 0.16), 0 4px 16px rgba(35, 20, 8, 0.06);
+        border: 1px solid rgba(234, 219, 206, 0.9);
+        overflow: hidden;
+      }
+    }
+
+    /* Hero Header */
+    .hero {
+      background: linear-gradient(155deg, var(--coffee-900) 0%, var(--coffee-800) 58%, var(--coffee-950) 100%);
+      color: var(--white);
+      padding: 24px 22px 62px;
+      position: relative;
+      overflow: hidden;
+      transition: background 0.45s ease;
+    }
+
+    .hero.hero-success {
+      background: linear-gradient(155deg, #125E3B 0%, #16804B 52%, #1E3A2A 100%);
+    }
+
+    .hero::before,
+    .hero::after {
+      content: '';
+      position: absolute;
+      border-radius: 999px;
+      pointer-events: none;
+    }
+
+    .hero::before {
+      width: 220px;
+      height: 220px;
+      top: -90px;
+      right: -60px;
+      background: radial-gradient(circle, rgba(255, 255, 255, 0.13) 0%, transparent 70%);
+    }
+
+    .hero::after {
+      width: 160px;
+      height: 160px;
+      bottom: -80px;
+      left: -40px;
+      background: radial-gradient(circle, rgba(255, 224, 189, 0.12) 0%, transparent 70%);
+    }
+
+    .hero-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      position: relative;
+      z-index: 2;
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .brand-icon {
+      width: 38px;
+      height: 38px;
+      border-radius: 12px;
+      background: rgba(255, 255, 255, 0.14);
+      border: 1px solid rgba(255, 255, 255, 0.22);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      backdrop-filter: blur(8px);
+    }
+
+    .brand-name {
+      font-size: 16px;
+      font-weight: 800;
+      letter-spacing: 0.4px;
+      line-height: 1.1;
+    }
+
+    .brand-sub {
+      font-size: 11px;
+      color: rgba(255, 255, 255, 0.78);
+      font-weight: 500;
+      margin-top: 2px;
+    }
+
+    .qris-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 6px 11px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.15);
+      border: 1px solid rgba(255, 255, 255, 0.25);
+      font-size: 10.5px;
+      font-weight: 800;
+      letter-spacing: 0.6px;
+      text-transform: uppercase;
+      backdrop-filter: blur(8px);
+    }
+
+    .hero-center {
+      text-align: center;
+      margin-top: 22px;
+      position: relative;
+      z-index: 2;
+    }
+
+    .hero-label {
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 1px;
+      text-transform: uppercase;
+      color: rgba(255, 255, 255, 0.76);
+    }
+
+    .hero-amount {
+      font-size: 34px;
+      font-weight: 800;
+      letter-spacing: -0.6px;
+      margin-top: 6px;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .hero-meta-row {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      margin-top: 10px;
+      padding: 6px 14px;
+      border-radius: 999px;
+      background: rgba(0, 0, 0, 0.22);
+      font-size: 12px;
+      font-weight: 600;
+      color: rgba(255, 255, 255, 0.92);
+    }
+
+    /* Animated Checkmark for Success */
+    .check-circle-wrap {
+      width: 74px;
+      height: 74px;
+      margin: 0 auto 14px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.18);
+      border: 2px solid rgba(255, 255, 255, 0.35);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      animation: popIn 0.45s cubic-bezier(0.22, 1.25, 0.36, 1) forwards;
+    }
+
+    .check-svg {
+      width: 40px;
+      height: 40px;
+    }
+
+    .check-path {
+      stroke: #FFFFFF;
+      stroke-width: 3.6;
+      stroke-linecap: round;
+      stroke-linejoin: round;
+      fill: none;
+      stroke-dasharray: 48;
+      stroke-dashoffset: 48;
+      animation: drawCheck 0.55s 0.22s ease forwards;
+    }
+
+    @keyframes popIn {
+      0% { transform: scale(0.5); opacity: 0; }
+      100% { transform: scale(1); opacity: 1; }
+    }
+
+    @keyframes drawCheck {
+      to { stroke-dashoffset: 0; }
+    }
+
+    @keyframes slideUp {
+      from { transform: translateY(14px); opacity: 0; }
+      to { transform: translateY(0); opacity: 1; }
+    }
+
+    /* Main Content Container overlapping Hero */
+    .content {
+      flex: 1;
+      padding: 0 18px 28px;
+      margin-top: -38px;
+      position: relative;
+      z-index: 3;
+    }
+
+    .card {
+      background: var(--white);
+      border-radius: 22px;
+      border: 1px solid var(--border-warm);
+      box-shadow: 0 10px 28px rgba(56, 34, 15, 0.06);
+      padding: 18px;
+      margin-bottom: 14px;
+      animation: slideUp 0.38s ease both;
+    }
+
+    /* Perforated Receipt Card */
+    .receipt-card {
+      position: relative;
+      overflow: visible;
+    }
+
+    .receipt-divider {
+      position: relative;
+      height: 1px;
+      border-top: 1.5px dashed #DECDBE;
+      margin: 16px -18px;
+    }
+
+    .receipt-divider::before,
+    .receipt-divider::after {
+      content: '';
+      position: absolute;
+      top: -11px;
+      width: 22px;
+      height: 22px;
+      border-radius: 999px;
+      background: var(--cream-card);
+      border: 1px solid var(--border-warm);
+    }
+
+    .receipt-divider::before { left: -12px; }
+    .receipt-divider::after { right: -12px; }
+
+    /* Queue Pill Card */
+    .queue-banner {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 14px 16px;
+      border-radius: 16px;
+      background: linear-gradient(135deg, #FAF3EC 0%, #F4E8DC 100%);
+      border: 1px solid #E5D2C0;
+      margin-bottom: 14px;
+    }
+
+    .queue-banner-left {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+
+    .queue-badge {
+      min-width: 52px;
+      height: 44px;
+      padding: 0 12px;
+      border-radius: 13px;
+      background: var(--coffee-900);
+      color: var(--white);
+      font-size: 18px;
+      font-weight: 800;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      letter-spacing: 0.3px;
+    }
+
+    .queue-title {
+      font-size: 13.5px;
+      font-weight: 800;
+      color: var(--coffee-900);
+    }
+
+    .queue-sub {
+      font-size: 11.5px;
+      color: var(--hazelnut);
+      font-weight: 600;
+      margin-top: 2px;
+    }
+
+    .status-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 5px 10px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 800;
+      white-space: nowrap;
+    }
+
+    .status-chip.pending {
+      background: var(--amber-50);
+      color: var(--amber-700);
+      border: 1px solid #FDE68A;
+    }
+
+    .status-chip.paid {
+      background: var(--mint-50);
+      color: var(--emerald-700);
+      border: 1px solid var(--mint-200);
+    }
+
+    /* Section Title */
+    .section-title {
+      font-size: 11px;
+      font-weight: 800;
+      letter-spacing: 0.9px;
+      text-transform: uppercase;
+      color: var(--hazelnut);
+      margin-bottom: 12px;
+    }
+
+    /* Key-Value Rows */
+    .meta-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      gap: 12px;
+      padding: 5px 0;
+      font-size: 12.5px;
+    }
+
+    .meta-key {
+      color: var(--hazelnut);
+      font-weight: 500;
+      flex-shrink: 0;
+    }
+
+    .meta-val {
+      color: var(--coffee-900);
+      font-weight: 700;
+      text-align: right;
+      word-break: break-word;
+    }
+
+    /* Item List */
+    .item-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      gap: 12px;
+      padding: 7px 0;
+    }
+
+    .item-name {
+      font-size: 13px;
+      font-weight: 700;
+      color: var(--coffee-900);
+    }
+
+    .item-sub {
+      font-size: 11px;
+      color: var(--hazelnut);
+      margin-top: 2px;
+    }
+
+    .item-price {
+      font-size: 13px;
+      font-weight: 800;
+      color: var(--coffee-900);
+      white-space: nowrap;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .total-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding-top: 10px;
+      margin-top: 6px;
+      border-top: 1px solid #EFE4D9;
+    }
+
+    .total-label {
+      font-size: 14px;
+      font-weight: 800;
+      color: var(--coffee-900);
+    }
+
+    .total-val {
+      font-size: 18px;
+      font-weight: 800;
+      color: var(--coffee-900);
+      font-variant-numeric: tabular-nums;
+    }
+
+    /* Wallet Selector Grid */
+    .wallet-grid {
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      gap: 9px;
+    }
+
+    .wallet-btn {
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      padding: 11px 12px;
+      border-radius: 14px;
+      border: 1.5px solid var(--border-warm);
+      background: var(--cream-card);
+      cursor: pointer;
+      font-family: inherit;
+      font-size: 12.5px;
+      font-weight: 700;
+      color: var(--coffee-900);
+      transition: all 0.18s ease;
+      text-align: left;
+    }
+
+    .wallet-btn:hover {
+      border-color: var(--coffee-700);
+    }
+
+    .wallet-btn.active {
+      background: #FFF9F3;
+      border-color: var(--coffee-900);
+      box-shadow: 0 0 0 3px rgba(56, 34, 15, 0.08);
+    }
+
+    .wallet-dot {
+      width: 28px;
+      height: 28px;
+      border-radius: 9px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 11px;
+      font-weight: 800;
+      color: var(--white);
+      flex-shrink: 0;
+    }
+
+    /* Info / Sync Pill */
+    .info-pill {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 12px 14px;
+      border-radius: 15px;
+      font-size: 12px;
+      font-weight: 600;
+      line-height: 1.45;
+      margin-bottom: 12px;
+    }
+
+    .info-pill.emerald {
+      background: var(--mint-50);
+      border: 1px solid var(--mint-200);
+      color: #14532D;
+    }
+
+    .info-pill.coffee {
+      background: #FAF3EC;
+      border: 1px solid #E8D7C6;
+      color: var(--coffee-800);
+    }
+
+    /* Primary Action Button */
+    .cta-wrap {
+      padding: 14px 18px 22px;
+      background: linear-gradient(180deg, rgba(250, 246, 242, 0) 0%, var(--cream-card) 22%);
+      position: sticky;
+      bottom: 0;
+      z-index: 10;
+    }
+
+    .btn-primary {
+      width: 100%;
+      height: 54px;
+      border: none;
+      border-radius: 18px;
+      background: linear-gradient(135deg, #16A34A 0%, #15803D 100%);
+      color: var(--white);
+      font-family: inherit;
+      font-size: 15px;
+      font-weight: 800;
+      letter-spacing: 0.2px;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 9px;
+      box-shadow: 0 10px 24px rgba(22, 163, 74, 0.28);
+      transition: transform 0.14s ease, box-shadow 0.2s ease, opacity 0.2s ease;
+    }
+
+    .btn-primary:active {
+      transform: scale(0.98);
+    }
+
+    .btn-primary:disabled {
+      opacity: 0.72;
+      cursor: not-allowed;
+    }
+
+    .btn-coffee {
+      background: linear-gradient(135deg, var(--coffee-900) 0%, var(--coffee-800) 100%);
+      box-shadow: 0 10px 24px rgba(56, 34, 15, 0.22);
+    }
+
+    .trust-note {
+      text-align: center;
+      font-size: 11px;
+      color: var(--hazelnut);
+      font-weight: 600;
+      margin-top: 10px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 5px;
+    }
+
+    /* Spinner */
+    .spinner {
+      width: 18px;
+      height: 18px;
+      border: 2.5px solid rgba(255, 255, 255, 0.35);
+      border-top-color: var(--white);
+      border-radius: 999px;
+      animation: spin 0.75s linear infinite;
+    }
+
+    @keyframes spin {
+      to { transform: rotate(360deg); }
+    }
+
+    /* Skeleton Loader */
+    .skeleton-box {
+      border-radius: 12px;
+      background: linear-gradient(90deg, #EFE6DD 25%, #F8F3ED 50%, #EFE6DD 75%);
+      background-size: 200% 100%;
+      animation: shimmer 1.3s infinite linear;
+    }
+
+    @keyframes shimmer {
+      0% { background-position: 200% 0; }
+      100% { background-position: -200% 0; }
+    }
+
+    .hidden { display: none !important; }
+
+    /* Error / Empty Box */
+    .state-center {
+      text-align: center;
+      padding: 26px 12px;
+    }
+
+    .state-icon {
+      width: 64px;
+      height: 64px;
+      border-radius: 20px;
+      margin: 0 auto 14px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: #FEF2F2;
+      color: var(--red-600);
+    }
+
+    .state-title {
+      font-size: 17px;
+      font-weight: 800;
+      color: var(--coffee-900);
+    }
+
+    .state-desc {
+      font-size: 13px;
+      color: var(--hazelnut);
+      line-height: 1.5;
+      margin-top: 6px;
+    }
+
+    @media print {
+      body { background: #FFFFFF !important; padding: 0 !important; }
+      .app-shell { box-shadow: none !important; border: none !important; max-width: 100% !important; }
+      .cta-wrap { display: none !important; }
+    }
+  </style>
+</head>
+<body>
+  <main class="app-shell">
+    <!-- HERO -->
+    <header id="hero" class="hero">
+      <div class="hero-top">
+        <div class="brand">
+          <div class="brand-icon" aria-hidden="true">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M17 8h1a4 4 0 1 1 0 8h-1" />
+              <path d="M3 8h14v9a4 4 0 0 1-4 4H7a4 4 0 0 1-4-4Z" />
+              <line x1="6" y1="2" x2="6" y2="4" />
+              <line x1="10" y1="2" x2="10" y2="4" />
+              <line x1="14" y1="2" x2="14" y2="4" />
+            </svg>
+          </div>
+          <div>
+            <div class="brand-name" id="outletName">COFFI</div>
+            <div class="brand-sub">Pembayaran QRIS Digital</div>
+          </div>
+        </div>
+        <div class="qris-pill">
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4">
+            <rect x="3" y="3" width="7" height="7" rx="1.5" />
+            <rect x="14" y="3" width="7" height="7" rx="1.5" />
+            <rect x="3" y="14" width="7" height="7" rx="1.5" />
+            <path d="M14 14h3v3h-3zM19 19h2v2h-2zM19 14h2v2h-2zM14 19h2v2h-2z" />
+          </svg>
+          QRIS
+        </div>
+      </div>
+
+      <!-- Loading Hero -->
+      <div id="heroLoading" class="hero-center">
+        <div class="hero-label">MEMUAT TAGIHAN QRIS</div>
+        <div class="hero-amount" style="opacity:0.45">Rp •••</div>
+      </div>
+
+      <!-- Confirm Hero -->
+      <div id="heroConfirm" class="hero-center hidden">
+        <div class="hero-label">TOTAL PEMBAYARAN</div>
+        <div class="hero-amount" id="confirmAmount">Rp 0</div>
+        <div class="hero-meta-row">
+          <span id="confirmInvoice">INV/-</span>
+          <span>•</span>
+          <span id="confirmOrderType">Dine In</span>
+        </div>
+      </div>
+
+      <!-- Success Hero -->
+      <div id="heroSuccess" class="hero-center hidden">
+        <div class="check-circle-wrap">
+          <svg class="check-svg" viewBox="0 0 36 36">
+            <path class="check-path" d="M8.5 18.5 L15 25 L28 11.5" />
+          </svg>
+        </div>
+        <div class="hero-label">PEMBAYARAN BERHASIL</div>
+        <div class="hero-amount" id="successAmount">Rp 0</div>
+        <div class="hero-meta-row">
+          <span id="successWalletBadge">QRIS • GoPay</span>
+          <span>•</span>
+          <span>LUNAS</span>
+        </div>
+      </div>
+    </header>
+
+    <!-- CONTENT -->
+    <section class="content">
+      <!-- LOADING VIEW -->
+      <div id="viewLoading" class="card">
+        <div class="skeleton-box" style="height:56px;margin-bottom:14px"></div>
+        <div class="skeleton-box" style="height:18px;width:60%;margin-bottom:10px"></div>
+        <div class="skeleton-box" style="height:16px;margin-bottom:8px"></div>
+        <div class="skeleton-box" style="height:16px;width:82%"></div>
+      </div>
+
+      <!-- CONFIRM PAYMENT VIEW -->
+      <div id="viewConfirm" class="hidden">
+        <div class="card">
+          <div class="queue-banner">
+            <div class="queue-banner-left">
+              <div class="queue-badge" id="confirmQueue">#01</div>
+              <div>
+                <div class="queue-title" id="confirmCustomer">Pelanggan</div>
+                <div class="queue-sub" id="confirmOutletSub">COFFI Bekasi</div>
+              </div>
+            </div>
+            <span class="status-chip pending">Menunggu Bayar</span>
+          </div>
+
+          <div class="section-title">Rincian Pesanan</div>
+          <div id="confirmItems"></div>
+
+          <div class="meta-row" style="margin-top:8px;padding-top:8px;border-top:1px dashed #E5D6C7">
+            <span class="meta-key">Subtotal</span>
+            <span class="meta-val" id="confirmSubtotal">Rp 0</span>
+          </div>
+          <div class="meta-row" id="confirmTaxRow">
+            <span class="meta-key" id="confirmTaxLabel">PPN (11%)</span>
+            <span class="meta-val" id="confirmTaxAmount">Rp 0</span>
+          </div>
+          <div class="total-row">
+            <span class="total-label">Total Bayar</span>
+            <span class="total-val" id="confirmTotal">Rp 0</span>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="section-title">Pilih Aplikasi Pembayaran QRIS</div>
+          <div class="wallet-grid" id="walletGrid">
+            <button type="button" class="wallet-btn active" data-wallet="GoPay">
+              <span class="wallet-dot" style="background:#00AA13">GP</span>
+              <span>GoPay</span>
+            </button>
+            <button type="button" class="wallet-btn" data-wallet="OVO">
+              <span class="wallet-dot" style="background:#4C3494">OV</span>
+              <span>OVO</span>
+            </button>
+            <button type="button" class="wallet-btn" data-wallet="DANA">
+              <span class="wallet-dot" style="background:#118EEA">DN</span>
+              <span>DANA</span>
+            </button>
+            <button type="button" class="wallet-btn" data-wallet="ShopeePay">
+              <span class="wallet-dot" style="background:#EE4D2D">SP</span>
+              <span>ShopeePay</span>
+            </button>
+            <button type="button" class="wallet-btn" data-wallet="BCA Mobile" style="grid-column: span 2">
+              <span class="wallet-dot" style="background:#00529C">BCA</span>
+              <span>BCA Mobile / Mobile Banking</span>
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <!-- SUCCESS RECEIPT VIEW -->
+      <div id="viewSuccess" class="hidden">
+        <div class="card receipt-card">
+          <div class="queue-banner">
+            <div class="queue-banner-left">
+              <div class="queue-badge" id="successQueue">#01</div>
+              <div>
+                <div class="queue-title">Nomor Antrean Kamu</div>
+                <div class="queue-sub" id="successOutletSub">COFFI Bekasi</div>
+              </div>
+            </div>
+            <span class="status-chip paid">✓ LUNAS</span>
+          </div>
+
+          <div class="info-pill emerald" id="successEmailPill">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" style="flex-shrink:0">
+              <path d="M22 11.08V12a10 10 0 1 1-5.93-9.14" />
+              <polyline points="22 4 12 14.01 9 11.01" />
+            </svg>
+            <span id="successEmailText">Struk digital otomatis terbuka di aplikasi COFFI & pesanan sedang masuk ke dapur.</span>
+          </div>
+
+          <div class="meta-row">
+            <span class="meta-key">No. Invoice</span>
+            <span class="meta-val" id="successInvoice">-</span>
+          </div>
+          <div class="meta-row">
+            <span class="meta-key">Tanggal</span>
+            <span class="meta-val" id="successDate">-</span>
+          </div>
+          <div class="meta-row">
+            <span class="meta-key">Pemesan</span>
+            <span class="meta-val" id="successCustomer">-</span>
+          </div>
+          <div class="meta-row">
+            <span class="meta-key">Tipe Pesanan</span>
+            <span class="meta-val" id="successOrderType">Dine In</span>
+          </div>
+          <div class="meta-row">
+            <span class="meta-key">Metode Bayar</span>
+            <span class="meta-val" id="successMethod">QRIS (Midtrans)</span>
+          </div>
+
+          <div class="receipt-divider"></div>
+
+          <div class="section-title">Rincian Pesanan</div>
+          <div id="successItems"></div>
+
+          <div class="meta-row" style="margin-top:8px;padding-top:8px;border-top:1px dashed #E5D6C7">
+            <span class="meta-key">Subtotal</span>
+            <span class="meta-val" id="successSubtotal">Rp 0</span>
+          </div>
+          <div class="meta-row" id="successTaxRow">
+            <span class="meta-key" id="successTaxLabel">PPN (11%)</span>
+            <span class="meta-val" id="successTaxAmount">Rp 0</span>
+          </div>
+          <div class="total-row">
+            <span class="total-label">Total Dibayar</span>
+            <span class="total-val" id="successTotal">Rp 0</span>
+          </div>
+        </div>
+
+        <div class="info-pill coffee">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="flex-shrink:0">
+            <circle cx="12" cy="12" r="10" />
+            <line x1="12" y1="16" x2="12" y2="12" />
+            <line x1="12" y1="8" x2="12.01" y2="8" />
+          </svg>
+          <span>Aplikasi COFFI di perangkat kasir/pelanggan sudah otomatis menerima konfirmasi lunas. Kamu bisa menutup halaman ini.</span>
+        </div>
+      </div>
+
+      <!-- ERROR VIEW -->
+      <div id="viewError" class="card hidden">
+        <div class="state-center">
+          <div class="state-icon">
+            <svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="12" cy="12" r="10" />
+              <line x1="12" y1="8" x2="12" y2="12" />
+              <line x1="12" y1="16" x2="12.01" y2="16" />
+            </svg>
+          </div>
+          <div class="state-title" id="errorTitle">Tautan QRIS Tidak Valid</div>
+          <div class="state-desc" id="errorDesc">Silakan scan ulang kode QRIS yang tampil pada layar aplikasi COFFI.</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- STICKY FOOTER CTA -->
+    <footer id="ctaConfirm" class="cta-wrap hidden">
+      <button type="button" id="btnPayNow" class="btn-primary">
+        <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
+          <path d="m9 12 2 2 4-4" />
+        </svg>
+        <span id="btnPayLabel">Bayar Sekarang</span>
+      </button>
+      <div class="trust-note">
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+          <rect x="3" y="11" width="18" height="11" rx="2" ry="2" />
+          <path d="M7 11V7a5 5 0 0 1 10 0v4" />
+        </svg>
+        Terhubung aman ke COFFI POS & Midtrans Sandbox
+      </div>
+    </footer>
+
+    <footer id="ctaSuccess" class="cta-wrap hidden">
+      <button type="button" id="btnPrint" class="btn-primary btn-coffee">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+          <polyline points="6 9 6 2 18 2 18 9" />
+          <path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2" />
+          <rect x="6" y="14" width="12" height="8" />
+        </svg>
+        <span>Simpan / Cetak Struk</span>
+      </button>
+      <div class="trust-note">Terima kasih telah memesan di COFFI</div>
+    </footer>
+  </main>
+
+  <script>
+    const API_URL = 'https://ytidxakhrmqqafmyldwv.supabase.co/functions/v1/create-midtrans-payment';
+    const params = new URLSearchParams(window.location.search);
+    const orderId = (params.get('p') || '').trim();
+    const sig = (params.get('s') || '').trim();
+    const isDemo = params.get('demo') === '1';
+
+    let selectedWallet = 'GoPay';
+    let currentOrder = null;
+
+    function formatRupiah(amount) {
+      const n = Math.round(Number(amount) || 0);
+      return 'Rp ' + Math.abs(n).toString().replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+    }
+
+    function formatOrderType(type) {
+      const t = String(type || 'dine_in').toLowerCase();
+      if (t === 'takeaway' || t === 'take_away') return 'Take Away';
+      if (t === 'delivery') return 'Delivery';
+      return 'Dine In';
+    }
+
+    function formatDateWib(iso) {
+      try {
+        const d = iso ? new Date(iso) : new Date();
+        return new Intl.DateTimeFormat('id-ID', {
+          day: '2-digit',
+          month: 'short',
+          year: 'numeric',
+          hour: '2-digit',
+          minute: '2-digit',
+          timeZone: 'Asia/Jakarta',
+        }).format(d) + ' WIB';
+      } catch (_) {
+        return new Date().toLocaleString('id-ID');
+      }
+    }
+
+    function escapeHtml(str) {
+      return String(str || '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+    }
+
+    function renderItems(containerId, items) {
+      const el = document.getElementById(containerId);
+      if (!Array.isArray(items) || items.length === 0) {
+        el.innerHTML = '<div class="item-sub">Pesanan Menu COFFI</div>';
+        return;
+      }
+      el.innerHTML = items.map((it) => `
+        <div class="item-row">
+          <div>
+            <div class="item-name">${Number(it.quantity) || 1}x ${escapeHtml(it.product_name || 'Menu COFFI')}</div>
+            <div class="item-sub">@ ${formatRupiah(it.unit_price || 0)}${it.notes ? ' • ' + escapeHtml(it.notes) : ''}</div>
+          </div>
+          <div class="item-price">${formatRupiah(it.subtotal || (Number(it.quantity || 1) * Number(it.unit_price || 0)))}</div>
+        </div>
+      `).join('');
+    }
+
+    function showSection(mode) {
+      document.getElementById('heroLoading').classList.toggle('hidden', mode !== 'loading');
+      document.getElementById('heroConfirm').classList.toggle('hidden', mode !== 'confirm');
+      document.getElementById('heroSuccess').classList.toggle('hidden', mode !== 'success');
+      document.getElementById('hero').classList.toggle('hero-success', mode === 'success');
+
+      document.getElementById('viewLoading').classList.toggle('hidden', mode !== 'loading');
+      document.getElementById('viewConfirm').classList.toggle('hidden', mode !== 'confirm');
+      document.getElementById('viewSuccess').classList.toggle('hidden', mode !== 'success');
+      document.getElementById('viewError').classList.toggle('hidden', mode !== 'error');
+
+      document.getElementById('ctaConfirm').classList.toggle('hidden', mode !== 'confirm');
+      document.getElementById('ctaSuccess').classList.toggle('hidden', mode !== 'success');
+    }
+
+    function showError(title, desc) {
+      document.getElementById('errorTitle').textContent = title;
+      document.getElementById('errorDesc').textContent = desc;
+      showSection('error');
+    }
+
+    function populateConfirm(data) {
+      currentOrder = data;
+      const outlet = data.outlet_name || 'COFFI Bekasi';
+      document.getElementById('outletName').textContent = outlet;
+      document.getElementById('confirmOutletSub').textContent = outlet;
+      document.getElementById('confirmAmount').textContent = formatRupiah(data.total_amount);
+      document.getElementById('confirmInvoice').textContent = data.invoice_number || '-';
+      document.getElementById('confirmOrderType').textContent = formatOrderType(data.order_type);
+      document.getElementById('confirmQueue').textContent = data.queue_number || '#01';
+      document.getElementById('confirmCustomer').textContent = data.customer_name || 'Pelanggan';
+      document.getElementById('confirmSubtotal').textContent = formatRupiah(data.subtotal_amount);
+      document.getElementById('confirmTotal').textContent = formatRupiah(data.total_amount);
+      document.getElementById('btnPayLabel').textContent = 'Bayar Sekarang • ' + formatRupiah(data.total_amount);
+
+      const taxAmt = Number(data.tax_amount) || 0;
+      document.getElementById('confirmTaxRow').classList.toggle('hidden', taxAmt <= 0);
+      document.getElementById('confirmTaxLabel').textContent = data.tax_label || 'PPN (11%)';
+      document.getElementById('confirmTaxAmount').textContent = formatRupiah(taxAmt);
+
+      renderItems('confirmItems', data.items);
+      showSection('confirm');
+    }
+
+    function populateSuccess(data) {
+      currentOrder = data;
+      const outlet = data.outlet_name || 'COFFI Bekasi';
+      const wallet = data.wallet_name || selectedWallet || 'GoPay';
+      document.getElementById('outletName').textContent = outlet;
+      document.getElementById('successOutletSub').textContent = outlet;
+      document.getElementById('successAmount').textContent = formatRupiah(data.total_amount);
+      document.getElementById('successWalletBadge').textContent = 'QRIS • ' + wallet;
+      document.getElementById('successQueue').textContent = data.queue_number || '#01';
+      document.getElementById('successInvoice').textContent = data.invoice_number || '-';
+      document.getElementById('successDate').textContent = formatDateWib(data.paid_at || data.created_at);
+      document.getElementById('successCustomer').textContent = data.customer_name || 'Pelanggan';
+      document.getElementById('successOrderType').textContent = formatOrderType(data.order_type);
+      document.getElementById('successMethod').textContent = 'QRIS (' + wallet + ')';
+      document.getElementById('successSubtotal').textContent = formatRupiah(data.subtotal_amount);
+      document.getElementById('successTotal').textContent = formatRupiah(data.total_amount);
+
+      const taxAmt = Number(data.tax_amount) || 0;
+      document.getElementById('successTaxRow').classList.toggle('hidden', taxAmt <= 0);
+      document.getElementById('successTaxLabel').textContent = data.tax_label || 'PPN (11%)';
+      document.getElementById('successTaxAmount').textContent = formatRupiah(taxAmt);
+
+      const email = (data.customer_email || '').trim();
+      const emailTextEl = document.getElementById('successEmailText');
+      if ((data.email_sent || data.invoice_emailed) && email && !email.toLowerCase().endsWith('@coffi.com')) {
+        emailTextEl.textContent = 'Invoice digital berhasil dikirim ke ' + email;
+      } else {
+        emailTextEl.textContent = 'Pembayaran terverifikasi lunas & pesanan langsung diteruskan ke dapur.';
+      }
+
+      renderItems('successItems', data.items);
+      showSection('success');
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+
+    // Wallet picker interaction
+    document.getElementById('walletGrid').addEventListener('click', (e) => {
+      const btn = e.target.closest('.wallet-btn');
+      if (!btn) return;
+      document.querySelectorAll('.wallet-btn').forEach((b) => b.classList.remove('active'));
+      btn.classList.add('active');
+      selectedWallet = btn.dataset.wallet || 'GoPay';
+    });
+
+    // Print receipt button
+    document.getElementById('btnPrint').addEventListener('click', () => {
+      window.print();
+    });
+
+    // Pay Now action
+    document.getElementById('btnPayNow').addEventListener('click', async () => {
+      const btn = document.getElementById('btnPayNow');
+      const label = document.getElementById('btnPayLabel');
+      btn.disabled = true;
+      btn.innerHTML = '<span class="spinner"></span><span>Memverifikasi Pembayaran...</span>';
+
+      if (isDemo) {
+        setTimeout(() => {
+          populateSuccess({
+            ...currentOrder,
+            is_paid: true,
+            wallet_name: selectedWallet,
+            email_sent: true,
+            paid_at: new Date().toISOString(),
+          });
+        }, 900);
+        return;
+      }
+
+      try {
+        const res = await fetch(API_URL, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            action: 'confirm_sandbox_scan',
+            order_id: orderId,
+            sig: sig,
+            wallet_name: selectedWallet,
+          }),
+        });
+        const data = await res.json();
+        if (!res.ok || data.error) {
+          throw new Error(data.error || 'Gagal memproses pembayaran QRIS.');
+        }
+        populateSuccess(data);
+      } catch (err) {
+        btn.disabled = false;
+        btn.innerHTML = '<span>Bayar Sekarang • ' + formatRupiah(currentOrder?.total_amount || 0) + '</span>';
+        alert(err.message || 'Gagal menghubungi server pembayaran. Coba lagi.');
+      }
+    });
+
+    // Initial load
+    async function init() {
+      if (isDemo) {
+        populateConfirm({
+          outlet_name: 'COFFI Bekasi',
+          invoice_number: 'INV/20261202/0015',
+          queue_number: '#15',
+          customer_name: 'Felly',
+          customer_email: 'felly@gmail.com',
+          order_type: 'dine_in',
+          subtotal_amount: 124000,
+          tax_label: 'PPN (11%)',
+          tax_amount: 13640,
+          total_amount: 137640,
+          items: [
+            { product_name: 'COFFI Aren', quantity: 1, unit_price: 22000, subtotal: 22000 },
+            { product_name: 'Dark Choco Blast', quantity: 2, unit_price: 35000, subtotal: 70000 },
+            { product_name: 'Cafe Latte', quantity: 1, unit_price: 32000, subtotal: 32000 },
+          ],
+        });
+        return;
+      }
+
+      if (!orderId || !sig) {
+        showError(
+          'Halaman Pembayaran QRIS COFFI',
+          'Scan kode QRIS dari layar kasir atau aplikasi pelanggan COFFI untuk melanjutkan pembayaran.'
+        );
+        return;
+      }
+
+      showSection('loading');
+      try {
+        const res = await fetch(API_URL, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            action: 'get_scan_order',
+            order_id: orderId,
+            sig: sig,
+          }),
+        });
+        const data = await res.json();
+        if (!res.ok || data.error) {
+          showError('QRIS Tidak Dapat Dimuat', data.error || 'Transaksi tidak ditemukan atau sudah kedaluwarsa.');
+          return;
+        }
+        if (data.is_paid) {
+          populateSuccess(data);
+        } else {
+          populateConfirm(data);
+        }
+      } catch (err) {
+        showError('Koneksi Bermasalah', 'Tidak dapat terhubung ke server COFFI. Periksa koneksi internet lalu muat ulang halaman.');
+      }
+    }
+
+    init();
+  </script>
+</body>
+</html>
