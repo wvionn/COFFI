@@ -1,3 +1,4 @@
+// @ts-nocheck -- Runs on Supabase Edge Functions (Deno runtime)
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import {
   corsHeaders,

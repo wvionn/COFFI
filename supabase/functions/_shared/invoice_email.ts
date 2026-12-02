@@ -1,3 +1,4 @@
+// @ts-nocheck -- Runs on Supabase Edge Functions (Deno runtime)
 // Shared HTML Invoice Email builder & Email dispatcher (Gmail SMTP / Brevo / Resend) for COFFI
 import nodemailer from "npm:nodemailer@6.9.10";
 
