@@ -52,6 +52,7 @@ class _CustomerMainScreenState extends State<CustomerMainScreen> {
 
     return Scaffold(
       backgroundColor: AppColors.figmaCreamBg,
+      resizeToAvoidBottomInset: false,
       body: AnnotatedRegion(
         value: const SystemUiOverlayStyle(
           statusBarColor: Colors.transparent,
