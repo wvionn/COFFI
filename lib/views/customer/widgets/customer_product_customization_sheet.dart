@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:provider/provider.dart';
 import '../../../core/constants/app_colors.dart';
+import '../../../core/constants/supabase_config.dart';
 import '../../../core/utils/currency_formatter.dart';
 import '../../../core/widgets/keyboard_inset_padding.dart';
 import '../../../models/product_model.dart';
@@ -11,18 +12,27 @@ import 'favorite_heart_button.dart';
 
 class CustomerProductCustomizationSheet extends StatefulWidget {
   final ProductModel product;
+  final bool showFavoriteButton;
 
   const CustomerProductCustomizationSheet({
     super.key,
     required this.product,
+    this.showFavoriteButton = true,
   });
 
-  static Future<void> show(BuildContext context, ProductModel product) {
+  static Future<void> show(
+    BuildContext context,
+    ProductModel product, {
+    bool showFavoriteButton = true,
+  }) {
     return showModalBottomSheet(
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
-      builder: (_) => CustomerProductCustomizationSheet(product: product),
+      builder: (_) => CustomerProductCustomizationSheet(
+        product: product,
+        showFavoriteButton: showFavoriteButton,
+      ),
     );
   }
 
@@ -57,8 +67,13 @@ class _CustomerProductCustomizationSheetState
   }
 
   bool _isBeverageProduct(BuildContext context) {
-    final menu = context.read<MenuProvider>();
-    final catName = menu.categories
+    MenuProvider? menu;
+    try {
+      menu = context.read<MenuProvider>();
+    } catch (_) {
+      menu = null;
+    }
+    final catName = menu?.categories
         .where((c) => c.id == widget.product.categoryId)
         .map((c) => c.name.toLowerCase())
         .firstOrNull;
@@ -230,16 +245,17 @@ class _CustomerProductCustomizationSheetState
                         ),
 
                         // Love Favorite Button on top right
-                        Positioned(
-                          top: 10,
-                          right: 10,
-                          child: FavoriteHeartButton(
-                            productId: widget.product.id,
-                            productName: widget.product.name,
-                            size: 44,
-                            iconSize: 21,
+                        if (widget.showFavoriteButton)
+                          Positioned(
+                            top: 10,
+                            right: 10,
+                            child: FavoriteHeartButton(
+                              productId: widget.product.id,
+                              productName: widget.product.name,
+                              size: 44,
+                              iconSize: 21,
+                            ),
                           ),
-                        ),
                       ],
                     ),
 
@@ -309,19 +325,20 @@ class _CustomerProductCustomizationSheetState
                               ],
                             ),
 
-                          const SizedBox(height: 6),
-
-                          // Description
-                          Text(
-                            widget.product.description ??
-                                'Espresso khas COFFI dengan paduan susu segar dan gula aren asli yang creamy.',
-                            style: GoogleFonts.plusJakartaSans(
-                              fontSize: 13,
-                              height: 1.4,
-                              fontWeight: FontWeight.w400,
-                              color: AppColors.textMuted,
+                          if ((widget.product.description ?? '')
+                              .trim()
+                              .isNotEmpty) ...[
+                            const SizedBox(height: 6),
+                            Text(
+                              widget.product.description!.trim(),
+                              style: GoogleFonts.plusJakartaSans(
+                                fontSize: 13,
+                                height: 1.4,
+                                fontWeight: FontWeight.w400,
+                                color: AppColors.textMuted,
+                              ),
                             ),
-                          ),
+                          ],
 
                           const SizedBox(height: 20),
 
@@ -920,15 +937,33 @@ class _CustomerProductCustomizationSheetState
   }
 
   Widget _buildHeaderImage(String? url) {
-    if (url == null || url.isEmpty) {
+    final raw = url?.trim();
+    if (raw == null || raw.isEmpty) {
       return Image.asset(
         'assets/images/products/coffi_aren.png',
         fit: BoxFit.cover,
       );
     }
-    if (url.startsWith('assets/')) {
+
+    String resolved = raw;
+    if (!resolved.startsWith('http://') &&
+        !resolved.startsWith('https://') &&
+        !resolved.startsWith('assets/')) {
+      final base = SupabaseConfig.supabaseUrl.trim().replaceAll(
+        RegExp(r'/+$'),
+        '',
+      );
+      if (base.isNotEmpty) {
+        final cleanPath = resolved.replaceFirst(RegExp(r'^/+'), '');
+        resolved = cleanPath.startsWith('storage/v1/')
+            ? '$base/$cleanPath'
+            : '$base/storage/v1/object/public/$cleanPath';
+      }
+    }
+
+    if (resolved.startsWith('assets/')) {
       return Image.asset(
-        url,
+        resolved,
         fit: BoxFit.cover,
         errorBuilder: (_, __, ___) => Image.asset(
           'assets/images/products/coffi_aren.png',
@@ -937,7 +972,7 @@ class _CustomerProductCustomizationSheetState
       );
     }
     return Image.network(
-      url,
+      resolved,
       fit: BoxFit.cover,
       errorBuilder: (_, __, ___) => Image.asset(
         'assets/images/products/coffi_aren.png',
