@@ -14,6 +14,24 @@ async function sha512Hex(input: string): Promise<string> {
     .join("");
 }
 
+async function updateOrderStatusSafe(
+  supabase: ReturnType<typeof createClient>,
+  orderId: string,
+  newStatus: string,
+  nowIso: string,
+) {
+  const { error } = await supabase
+    .from("orders")
+    .update({ status: newStatus, updated_at: nowIso })
+    .eq("id", orderId);
+  if (error) {
+    await supabase
+      .from("orders")
+      .update({ status: newStatus })
+      .eq("id", orderId);
+  }
+}
+
 function makeQueueNumber(invoiceNumber: string): string {
   const match = /(\d+)$/.exec((invoiceNumber || "").trim());
   if (match) {
@@ -128,11 +146,18 @@ Deno.serve(async (req: Request) => {
         );
       }
 
+      const wasAlreadyPaid =
+        String(paymentRow.payment_status || "").toLowerCase() === "paid";
+      const resolvedPaidAt =
+        wasAlreadyPaid && paymentRow.paid_at
+          ? String(paymentRow.paid_at)
+          : nowIso;
+
       // Mark payment as paid
       const payUpdate: Record<string, unknown> = {
         payment_status: "paid",
         amount_paid: settledGross > 0 ? settledGross : expectedTotal,
-        paid_at: nowIso,
+        paid_at: resolvedPaidAt,
         reference_number: midtransOrderId,
       };
       if (transactionId) payUpdate.midtrans_transaction_id = transactionId;
@@ -146,18 +171,40 @@ Deno.serve(async (req: Request) => {
           .from("payments")
           .update({
             payment_status: "paid",
-            paid_at: nowIso,
+            paid_at: resolvedPaidAt,
             reference_number: midtransOrderId,
           })
           .eq("order_id", orderId);
       }
 
-      // Keep orders.status at `menunggu_validasi` so Kasir explicitly verifies
-      // the settled payment before the order enters Kitchen KDS.
+      // Move newly settled digital order directly into Kitchen KDS (`pending`)
+      // without waiting for cashier validation, while never regressing orders
+      // already in progress, completed, or cancelled.
+      const currentOrderStatus = String(orderRow?.status || "")
+        .trim()
+        .toLowerCase();
+      if (
+        orderRow &&
+        (currentOrderStatus === "menunggu_validasi" ||
+          currentOrderStatus === "waiting_validation" ||
+          currentOrderStatus === "")
+      ) {
+        await updateOrderStatusSafe(supabase, orderId, "pending", nowIso);
+      }
 
-      // Auto-send HTML invoice email if not yet emailed
+      // Auto-send HTML invoice email (LUNAS) once if not yet emailed
       let emailResult = { sent: false, message: "Skipped" };
-      if (!paymentRow.invoice_emailed_at && orderRow) {
+      const { data: latestPayRows } = await supabase
+        .from("payments")
+        .select("invoice_emailed_at")
+        .eq("order_id", orderId)
+        .limit(1);
+      const alreadyEmailed = Boolean(
+        paymentRow.invoice_emailed_at || latestPayRows?.[0]?.invoice_emailed_at,
+      );
+      if (alreadyEmailed) {
+        emailResult = { sent: true, message: "Invoice sudah terkirim sebelumnya." };
+      } else if (orderRow) {
         let recipientEmail = String(orderRow.customer_email || "").trim();
 
         // Fallback: check profiles.email if customer_id is set
@@ -276,16 +323,7 @@ Deno.serve(async (req: Request) => {
         .from("payments")
         .update({ payment_status: "failed" })
         .eq("order_id", orderId);
-      const { error: failErr } = await supabase
-        .from("orders")
-        .update({ status: "dibatalkan", updated_at: nowIso })
-        .eq("id", orderId);
-      if (failErr) {
-        await supabase
-          .from("orders")
-          .update({ status: "dibatalkan" })
-          .eq("id", orderId);
-      }
+      await updateOrderStatusSafe(supabase, orderId, "dibatalkan", nowIso);
     }
 
     return new Response(

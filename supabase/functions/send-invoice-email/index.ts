@@ -15,6 +15,10 @@ Deno.serve(async (req: Request) => {
     const body = await req.json();
     const toEmail = String(body?.to_email || "").trim().toLowerCase();
     const orderId = body?.order_id ? String(body.order_id).trim() : "";
+    const paymentStatus =
+      body?.payment_status === undefined || body?.payment_status === null
+        ? "paid"
+        : String(body.payment_status).trim().toLowerCase();
 
     if (!toEmail || !toEmail.includes("@")) {
       return new Response(
@@ -44,7 +48,7 @@ Deno.serve(async (req: Request) => {
       customerName: String(body?.customer_name || "Pelanggan"),
       orderType: String(body?.order_type || "dine_in"),
       paymentMethod: String(body?.payment_method || "qris"),
-      paymentStatus: String(body?.payment_status || "paid"),
+      paymentStatus,
       createdAtIso: String(body?.created_at || new Date().toISOString()),
       subtotalAmount: Number(body?.subtotal_amount || 0),
       taxLabel: String(body?.tax_label || "Pajak"),
@@ -54,7 +58,8 @@ Deno.serve(async (req: Request) => {
       items,
     });
 
-    if (result.sent && orderId) {
+    // Record invoice_emailed_at ONLY for settled/paid (LUNAS) invoices.
+    if (result.sent && orderId && paymentStatus === "paid") {
       try {
         const supabaseUrl = Deno.env.get("SUPABASE_URL") || "";
         const serviceRoleKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") || "";

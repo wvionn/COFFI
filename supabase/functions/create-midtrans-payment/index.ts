@@ -16,6 +16,21 @@ interface ChargeItemInput {
   notes?: string | null;
 }
 
+const UUID_RE =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function extractValidProductIds(
+  items: Array<Record<string, unknown>>,
+): string[] {
+  return Array.from(
+    new Set(
+      items
+        .map((it) => String(it?.product_id || "").trim())
+        .filter((id) => UUID_RE.test(id)),
+    ),
+  );
+}
+
 function getMidtransBaseUrl(): string {
   const isProd =
     (Deno.env.get("MIDTRANS_IS_PRODUCTION") || "false").toLowerCase() === "true";
@@ -227,10 +242,17 @@ async function markPaidAndEmail(
     .limit(1);
   const existingPay = existingPayList?.[0] ?? null;
 
+  const wasAlreadyPaid =
+    String(existingPay?.payment_status || "").toLowerCase() === "paid";
+  const resolvedPaidAt =
+    wasAlreadyPaid && existingPay?.paid_at
+      ? String(existingPay.paid_at)
+      : nowIso;
+
   // Update payment status to paid
   const payUpdate: Record<string, unknown> = {
     payment_status: "paid",
-    paid_at: nowIso,
+    paid_at: resolvedPaidAt,
     reference_number: midtransOrderId,
   };
   if (midtransTxId) payUpdate.midtrans_transaction_id = midtransTxId;
@@ -244,21 +266,33 @@ async function markPaidAndEmail(
       .from("payments")
       .update({
         payment_status: "paid",
-        paid_at: nowIso,
+        paid_at: resolvedPaidAt,
         reference_number: midtransOrderId,
       })
       .eq("order_id", orderId);
   }
 
-  // Keep orders.status at `menunggu_validasi` so Kasir explicitly validates
-  // payment before the order enters Kitchen KDS.
+  // Move settled digital order directly into Kitchen KDS (`pending`)
+  // while never regressing orders already in progress, completed, or cancelled.
   const { data: orderRow } = await supabase
     .from("orders")
     .select("*")
     .eq("id", orderId)
     .maybeSingle();
 
-  // Send invoice email once if not already sent
+  const currentOrderStatus = String(orderRow?.status || "")
+    .trim()
+    .toLowerCase();
+  if (
+    orderRow &&
+    (currentOrderStatus === "menunggu_validasi" ||
+      currentOrderStatus === "waiting_validation" ||
+      currentOrderStatus === "")
+  ) {
+    await updateOrderStatusSafe(supabase, orderId, "pending", nowIso);
+  }
+
+  // Send invoice email (LUNAS) once if not already sent
   if (existingPay?.invoice_emailed_at) {
     return { emailSent: true, emailMessage: "Invoice sudah terkirim sebelumnya." };
   }
@@ -268,12 +302,24 @@ async function markPaidAndEmail(
   const isDummyDemoEmail = (e: string) =>
     e.toLowerCase().endsWith("@coffi.com");
 
-  const targetEmail =
+  let targetEmail =
     rawFallbackEmail.includes("@") && !isDummyDemoEmail(rawFallbackEmail)
       ? rawFallbackEmail
       : rawOrderEmail.includes("@") && !isDummyDemoEmail(rawOrderEmail)
         ? rawOrderEmail
         : "";
+
+  if (!targetEmail && orderRow?.customer_id) {
+    const { data: prof } = await supabase
+      .from("profiles")
+      .select("email")
+      .eq("id", orderRow.customer_id)
+      .maybeSingle();
+    const profEmail = prof?.email ? String(prof.email).trim() : "";
+    if (profEmail.includes("@") && !isDummyDemoEmail(profEmail)) {
+      targetEmail = profEmail;
+    }
+  }
 
   if (!targetEmail) {
     return {
@@ -553,16 +599,18 @@ Deno.serve(async (req: Request) => {
         camTxId,
         existingSummary.customer_email,
       );
+      const updatedSummary = await loadScanOrderSummary(supabase, orderId);
+      const responseSummary = updatedSummary ?? existingSummary;
 
       return new Response(
         JSON.stringify({
-          ...existingSummary,
+          ...responseSummary,
           is_paid: true,
           payment_status: "paid",
-          is_validated: existingSummary.is_validated,
-          is_cancelled: existingSummary.is_cancelled,
+          is_validated: !responseSummary.is_cancelled,
+          is_cancelled: responseSummary.is_cancelled,
           wallet_name: walletName,
-          paid_at: new Date().toISOString(),
+          paid_at: responseSummary.paid_at || new Date().toISOString(),
           email_sent: emailRes.emailSent,
           email_message: emailRes.emailMessage,
         }),
@@ -751,21 +799,47 @@ Deno.serve(async (req: Request) => {
       );
     }
 
-    // Fetch authoritative order, items, product catalog prices & tax config from DB
+    const rawProductIds = extractValidProductIds(
+      rawItems as unknown as Array<Record<string, unknown>>,
+    );
+
+    // Fetch order, items, filtered products, store_settings & existing payment in 1 parallel round-trip
     const [
       { data: dbOrderRow },
       { data: dbOrderItems },
-      { data: dbProducts },
+      { data: dbProductsInitial },
       { data: dbStoreRow },
+      { data: existingChargeRows },
     ] = await Promise.all([
       supabase.from("orders").select("*").eq("id", orderId).maybeSingle(),
       supabase.from("order_items").select("*").eq("order_id", orderId),
-      supabase.from("products").select("id, name, price"),
+      rawProductIds.length > 0
+        ? supabase
+            .from("products")
+            .select("id, name, price")
+            .in("id", rawProductIds)
+        : Promise.resolve({ data: [] as Array<Record<string, unknown>> }),
       supabase.from("store_settings").select("*").limit(1).maybeSingle(),
+      supabase.from("payments").select("*").eq("order_id", orderId).limit(1),
     ]);
 
+    const rawIdSet = new Set(rawProductIds);
+    const missingDbProductIds = extractValidProductIds(
+      (dbOrderItems || []) as Array<Record<string, unknown>>,
+    ).filter((id) => !rawIdSet.has(id));
+    const dbProductsExtra =
+      missingDbProductIds.length > 0
+        ? (
+            await supabase
+              .from("products")
+              .select("id, name, price")
+              .in("id", missingDbProductIds)
+          ).data || []
+        : [];
+    const dbProducts = [...(dbProductsInitial || []), ...dbProductsExtra];
+
     const productCatalog = new Map<string, { name: string; price: number }>();
-    for (const p of (dbProducts || []) as Array<Record<string, unknown>>) {
+    for (const p of dbProducts as Array<Record<string, unknown>>) {
       const pid = String(p.id || "");
       if (pid) {
         productCatalog.set(pid, {
@@ -848,37 +922,7 @@ Deno.serve(async (req: Request) => {
       );
     }
 
-    // Reconcile DB order total if client-submitted total differed from server calculation
-    if (
-      dbOrderRow &&
-      Math.round(Number(dbOrderRow.total_amount || 0)) !== grossAmount
-    ) {
-      const { error: syncTotalErr } = await supabase
-        .from("orders")
-        .update({
-          subtotal_amount: verifiedSubtotal,
-          tax_amount: taxAmount,
-          total_amount: grossAmount,
-        })
-        .eq("id", orderId);
-      if (syncTotalErr) {
-        await supabase
-          .from("orders")
-          .update({
-            subtotal: verifiedSubtotal,
-            tax: taxAmount,
-            total_amount: grossAmount,
-          })
-          .eq("id", orderId);
-      }
-    }
-
-    // Check existing payment row first to avoid duplicate Midtrans charges & HTTP 409 conflicts
-    const { data: existingChargeRows } = await supabase
-      .from("payments")
-      .select("*")
-      .eq("order_id", orderId)
-      .limit(1);
+    // Reuse existing payment row fetched in the initial Promise.all
     const existingChargeRow = existingChargeRows?.[0] ?? null;
 
     if (
@@ -886,15 +930,10 @@ Deno.serve(async (req: Request) => {
       String(existingChargeRow.payment_status || "").toLowerCase() === "paid"
     ) {
       // Self-heal any previously paid order whose status got stuck on menunggu_validasi
-      const { data: stuckOrder } = await supabase
-        .from("orders")
-        .select("status")
-        .eq("id", orderId)
-        .maybeSingle();
-      const stuckStatus = String(stuckOrder?.status || "").trim().toLowerCase();
+      const currentStatus = String(dbOrderRow?.status || "").trim().toLowerCase();
       if (
-        stuckStatus === "menunggu_validasi" ||
-        stuckStatus === "waiting_validation"
+        currentStatus === "menunggu_validasi" ||
+        currentStatus === "waiting_validation"
       ) {
         await updateOrderStatusSafe(
           supabase,
@@ -929,9 +968,20 @@ Deno.serve(async (req: Request) => {
 
     const wantsTransfer =
       paymentType === "transfer" || paymentType === "bank_transfer";
+    const existingQrString = String(existingChargeRow?.qr_string || "").trim();
+    const existingQrUrl = String(existingChargeRow?.qr_url || "").trim();
+    const existingVaNumber = String(existingChargeRow?.va_number || "").trim();
+    const existingMethod = String(existingChargeRow?.payment_method || "")
+      .trim()
+      .toLowerCase();
+    const samePaymentChannel = wantsTransfer
+      ? existingMethod === "transfer" || existingMethod === "bank_transfer"
+      : existingMethod === "qris" ||
+        existingMethod === "cashless" ||
+        existingMethod === "";
     const existingHasPayload = wantsTransfer
-      ? Boolean(existingChargeRow?.va_number)
-      : Boolean(existingChargeRow?.qr_string || existingChargeRow?.qr_url);
+      ? existingVaNumber.length > 0
+      : existingQrString.length > 0 || existingQrUrl.length > 0;
     const existingExpiryMs = existingChargeRow?.expires_at
       ? Date.parse(String(existingChargeRow.expires_at))
       : NaN;
@@ -941,6 +991,7 @@ Deno.serve(async (req: Request) => {
     if (
       existingChargeRow &&
       String(existingChargeRow.payment_status || "").toLowerCase() === "pending" &&
+      samePaymentChannel &&
       existingHasPayload &&
       existingStillValid
     ) {
@@ -958,9 +1009,9 @@ Deno.serve(async (req: Request) => {
           transaction_status: "pending",
           payment_type: existingChargeRow.payment_method || paymentType,
           gross_amount: grossAmount,
-          qr_string: existingChargeRow.qr_string || null,
-          qr_url: existingChargeRow.qr_url || null,
-          va_number: existingChargeRow.va_number || null,
+          qr_string: existingQrString || null,
+          qr_url: existingQrUrl || null,
+          va_number: existingVaNumber || null,
           bank_name: existingChargeRow.bank_name || null,
           expires_at: existingChargeRow.expires_at || null,
           is_sandbox: isSandbox,
@@ -1068,20 +1119,46 @@ Deno.serve(async (req: Request) => {
     const qrAction = actions.find(
       (a) => a.name === "generate-qr-code-v2" || a.name === "generate-qr-code",
     );
-    const qrUrl = qrAction?.url || null;
-    const qrString = chargeJson?.qr_string ? String(chargeJson.qr_string) : null;
+    const qrUrl = qrAction?.url ? String(qrAction.url).trim() || null : null;
+    const qrString = chargeJson?.qr_string
+      ? String(chargeJson.qr_string).trim() || null
+      : null;
 
     let vaNumber: string | null = null;
     let resolvedBank: string | null = null;
     if (Array.isArray(chargeJson?.va_numbers) && chargeJson.va_numbers.length > 0) {
-      vaNumber = String(chargeJson.va_numbers[0].va_number || "");
+      vaNumber = String(chargeJson.va_numbers[0].va_number || "").trim() || null;
       resolvedBank = String(chargeJson.va_numbers[0].bank || bank).toUpperCase();
     } else if (chargeJson?.bill_key) {
-      vaNumber = `${chargeJson.biller_code || ""} ${chargeJson.bill_key}`.trim();
+      vaNumber = `${chargeJson.biller_code || ""} ${chargeJson.bill_key}`.trim() || null;
       resolvedBank = "MANDIRI";
     } else if (chargeJson?.permata_va_number) {
-      vaNumber = String(chargeJson.permata_va_number);
+      vaNumber = String(chargeJson.permata_va_number).trim() || null;
       resolvedBank = "PERMATA";
+    }
+
+    if (!wantsTransfer && !qrUrl && !qrString) {
+      console.error("Midtrans QRIS charge missing qr_url and qr_string:", chargeJson);
+      return new Response(
+        JSON.stringify({
+          error:
+            "Midtrans tidak mengembalikan kode QRIS (qr_url / qr_string kosong). Silakan coba generate ulang.",
+          details: chargeJson,
+        }),
+        { status: 502, headers: { ...corsHeaders, "Content-Type": "application/json" } },
+      );
+    }
+
+    if (wantsTransfer && !vaNumber) {
+      console.error("Midtrans VA charge missing va_number:", chargeJson);
+      return new Response(
+        JSON.stringify({
+          error:
+            "Midtrans tidak mengembalikan nomor Virtual Account. Silakan coba generate ulang.",
+          details: chargeJson,
+        }),
+        { status: 502, headers: { ...corsHeaders, "Content-Type": "application/json" } },
+      );
     }
 
     const expiryTimeRaw = chargeJson?.expiry_time
@@ -1098,15 +1175,47 @@ Deno.serve(async (req: Request) => {
       ? String(chargeJson.transaction_id)
       : null;
 
-    // Persist Midtrans payment details & customer_email safely into Supabase
-    if (customerEmail.includes("@")) {
-      await supabase
-        .from("orders")
-        .update({ customer_email: customerEmail })
-        .eq("id", orderId);
-    }
+    // Persist reconciled order metadata & Midtrans payment details in parallel
+    const needsTotalSync =
+      Boolean(dbOrderRow) &&
+      Math.round(Number(dbOrderRow?.total_amount || 0)) !== grossAmount;
+    const needsEmailSync =
+      customerEmail.includes("@") &&
+      String(dbOrderRow?.customer_email || "").trim().toLowerCase() !==
+        customerEmail.toLowerCase();
 
+    const syncOrderTask = async () => {
+      if (!needsTotalSync && !needsEmailSync) return;
+      const primaryOrderPatch: Record<string, unknown> = {
+        ...(needsEmailSync ? { customer_email: customerEmail } : {}),
+        ...(needsTotalSync
+          ? {
+              subtotal_amount: verifiedSubtotal,
+              tax_amount: taxAmount,
+              total_amount: grossAmount,
+            }
+          : {}),
+      };
+      const { error: orderUpdateErr } = await supabase
+        .from("orders")
+        .update(primaryOrderPatch)
+        .eq("id", orderId);
+      if (orderUpdateErr && needsTotalSync) {
+        await supabase
+          .from("orders")
+          .update({
+            ...(needsEmailSync ? { customer_email: customerEmail } : {}),
+            subtotal: verifiedSubtotal,
+            tax: taxAmount,
+            total_amount: grossAmount,
+          })
+          .eq("id", orderId);
+      }
+    };
+
+    const normalizedMethod = wantsTransfer ? "transfer" : "qris";
     const paymentMetaUpdate: Record<string, unknown> = {
+      payment_method: normalizedMethod,
       payment_status: "pending",
       reference_number: midtransOrderId,
       midtrans_order_id: midtransOrderId,
@@ -1118,54 +1227,49 @@ Deno.serve(async (req: Request) => {
       expires_at: expiresAtIso,
     };
 
-    const { data: existingPayRows } = await supabase
-      .from("payments")
-      .select("id")
-      .eq("order_id", orderId)
-      .limit(1);
-    const existingPayRow = existingPayRows?.[0] ?? null;
-
-    if (existingPayRow?.id) {
-      const { error: updatePayErr } = await supabase
-        .from("payments")
-        .update(paymentMetaUpdate)
-        .eq("order_id", orderId);
-      if (updatePayErr) {
-        await supabase
+    const syncPaymentTask = async () => {
+      if (existingChargeRow?.id) {
+        const { error: updatePayErr } = await supabase
           .from("payments")
-          .update({
-            payment_status: "pending",
-            reference_number: midtransOrderId,
-          })
+          .update(paymentMetaUpdate)
           .eq("order_id", orderId);
-      }
-    } else {
-      const normalizedMethod =
-        paymentType === "transfer" || paymentType === "bank_transfer"
-          ? "transfer"
-          : "qris";
-      const { error: insertPayErr } = await supabase.from("payments").insert({
-        order_id: orderId,
-        payment_method: normalizedMethod,
-        amount_paid: grossAmount,
-        change_amount: 0,
-        ...paymentMetaUpdate,
-      });
-      if (insertPayErr) {
-        await supabase.from("payments").insert({
+        if (updatePayErr) {
+          await supabase
+            .from("payments")
+            .update({
+              payment_status: "pending",
+              reference_number: midtransOrderId,
+            })
+            .eq("order_id", orderId);
+        }
+      } else {
+        const { error: insertPayErr } = await supabase.from("payments").insert({
           order_id: orderId,
           payment_method: normalizedMethod,
           amount_paid: grossAmount,
           change_amount: 0,
-          payment_status: "pending",
-          reference_number: midtransOrderId,
+          ...paymentMetaUpdate,
         });
+        if (insertPayErr) {
+          await supabase.from("payments").insert({
+            order_id: orderId,
+            payment_method: normalizedMethod,
+            amount_paid: grossAmount,
+            change_amount: 0,
+            payment_status: "pending",
+            reference_number: midtransOrderId,
+          });
+        }
       }
-    }
+    };
 
-    const sandboxScanUrl = isSandbox
-      ? await buildSandboxScanUrl(supabaseUrl, orderId, serverKey)
-      : null;
+    const [sandboxScanUrl] = await Promise.all([
+      isSandbox
+        ? buildSandboxScanUrl(supabaseUrl, orderId, serverKey)
+        : Promise.resolve(null),
+      syncOrderTask(),
+      syncPaymentTask(),
+    ]);
 
     return new Response(
       JSON.stringify({
