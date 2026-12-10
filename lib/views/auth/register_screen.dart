@@ -24,6 +24,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
 
   bool _isPasswordVisible = false;
   bool _isConfirmPasswordVisible = false;
+  bool _isSubmitting = false;
 
   @override
   void dispose() {
@@ -58,21 +59,24 @@ class _RegisterScreenState extends State<RegisterScreen> {
       return;
     }
 
+    if (_isSubmitting) return;
+    _isSubmitting = true;
     final auth = context.read<AuthProvider>();
-    final success = await auth.registerWithEmail(
-      email: email,
-      password: password,
-    );
+    final orderProvider = context.read<OrderProvider>();
+    final bool success;
+    try {
+      success = await auth.registerWithEmail(
+        email: email,
+        password: password,
+      );
+    } finally {
+      _isSubmitting = false;
+    }
 
     if (!mounted) return;
 
     if (success) {
-      try {
-        await context.read<OrderProvider>().syncAfterLogin(
-          auth.currentProfile,
-        );
-      } catch (_) {}
-      if (!mounted) return;
+      orderProvider.syncAfterLogin(auth.currentProfile).catchError((_) {});
       Navigator.pushReplacement(
         context,
         MaterialPageRoute(builder: (_) => const CustomerMainScreen()),

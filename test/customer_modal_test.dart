@@ -122,8 +122,17 @@ void main() {
       );
       await tester.pumpAndSettle();
 
+      final coffiArenCard = find.ancestor(
+        of: find.text('COFFI Aren'),
+        matching: find.byType(CustomerProductCard),
+      );
+      await tester.scrollUntilVisible(
+        coffiArenCard,
+        200,
+        scrollable: find.byType(Scrollable).first,
+      );
       final firstCardPlus = find.descendant(
-        of: find.byType(CustomerProductCard).first,
+        of: coffiArenCard,
         matching: find.byIcon(Icons.add_rounded),
       );
       await tester.tap(firstCardPlus);
@@ -141,7 +150,9 @@ void main() {
       await tester.tap(firstCardPlus);
       await tester.pumpAndSettle();
 
-      final firstProduct = menu.products.where((p) => p.isActive).first;
+      final firstProduct = menu.products.firstWhere(
+        (p) => p.name == 'COFFI Aren',
+      );
       await tester.tap(find.text('Hot'));
       await tester.tap(find.text('LESS'));
       await tester.ensureVisible(find.text('Extra Shot'));

@@ -1,4 +1,3 @@
-import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:intl/intl.dart';
@@ -10,7 +9,6 @@ import '../../../models/order_model.dart';
 import '../../../providers/auth_provider.dart';
 import '../../../providers/order_provider.dart';
 import '../../../services/midtrans_payment_service.dart';
-import '../../../services/supabase_service.dart';
 import '../widgets/customer_payment_sheet.dart';
 import '../widgets/customer_receipt_dialog.dart';
 
@@ -306,52 +304,39 @@ class _CustomerOrdersTabState extends State<CustomerOrdersTab> {
             ],
           ),
 
-          if (!order.isCancelled &&
-              (!order.isPaymentPaid || order.isWaitingValidation)) ...[
+          if (order.isWaitingValidation && !order.isPaymentPaid) ...[
             const SizedBox(height: 10),
             Container(
               width: double.infinity,
               padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
               decoration: BoxDecoration(
-                color: order.isPaymentPaid
-                    ? const Color(0xFFECFDF5)
-                    : const Color(0xFFFFFBEB),
+                color: const Color(0xFFFFFBEB),
                 borderRadius: BorderRadius.circular(12),
                 border: Border.all(
-                  color: order.isPaymentPaid
-                      ? const Color(0xFFA7F3D0)
-                      : const Color(0xFFFDE68A),
+                  color: const Color(0xFFFDE68A),
                 ),
               ),
               child: Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Icon(
-                    order.isPaymentPaid
-                        ? Icons.verified_user_rounded
-                        : (order.isCashPayment
-                              ? Icons.payments_outlined
-                              : Icons.qr_code_2_rounded),
+                    order.isCashPayment
+                        ? Icons.payments_outlined
+                        : Icons.info_outline_rounded,
                     size: 17,
-                    color: order.isPaymentPaid
-                        ? const Color(0xFF065F46)
-                        : const Color(0xFF92400E),
+                    color: const Color(0xFF92400E),
                   ),
                   const SizedBox(width: 8),
                   Expanded(
                     child: Text(
-                      order.isPaymentPaid
-                          ? 'Pembayaran sudah lunas. Pesanan diteruskan ke antrean dapur.'
-                          : (order.isCashPayment
-                                ? 'Silakan bayar tunai di kasir dengan nomor antrean ${order.displayQueueNumber} agar pesanan langsung diproses dapur.'
-                                : 'Selesaikan pembayaran QRIS / Virtual Account agar pesanan otomatis masuk dapur dan E-Receipt aktif.'),
+                      order.isCashPayment
+                          ? 'Silakan bayar tunai di kasir agar pesanan segera diproses dapur.'
+                          : 'Selesaikan pembayaran agar pesanan otomatis langsung diproses dapur.',
                       style: GoogleFonts.plusJakartaSans(
                         fontSize: 11.5,
                         height: 1.4,
                         fontWeight: FontWeight.w700,
-                        color: order.isPaymentPaid
-                            ? const Color(0xFF065F46)
-                            : const Color(0xFF92400E),
+                        color: const Color(0xFF92400E),
                       ),
                     ),
                   ),
@@ -498,7 +483,7 @@ class _CustomerOrdersTabState extends State<CustomerOrdersTab> {
             ],
           ),
 
-          // Payment / E-Receipt Actions (E-Receipt hidden completely until payment_status == 'paid')
+          // Payment / E-Receipt Actions (E-Receipt locked until payment_status == 'paid')
           ...() {
             final showPayNowButton =
                 !order.isCancelled &&
@@ -515,7 +500,7 @@ class _CustomerOrdersTabState extends State<CustomerOrdersTab> {
               const SizedBox(height: 12),
               Row(
                 children: [
-                  if (showPayNowButton)
+                  if (showPayNowButton) ...[
                     Expanded(
                       child: SizedBox(
                         height: 44,
@@ -524,6 +509,7 @@ class _CustomerOrdersTabState extends State<CustomerOrdersTab> {
                             backgroundColor: AppColors.figmaCoffee,
                             foregroundColor: Colors.white,
                             elevation: 0,
+                            padding: const EdgeInsets.symmetric(horizontal: 10),
                             shape: RoundedRectangleBorder(
                               borderRadius: BorderRadius.circular(12),
                             ),
@@ -536,7 +522,7 @@ class _CustomerOrdersTabState extends State<CustomerOrdersTab> {
                             child: Text(
                               'Bayar Sekarang',
                               style: GoogleFonts.plusJakartaSans(
-                                fontSize: 12.5,
+                                fontSize: 12,
                                 fontWeight: FontWeight.w800,
                               ),
                             ),
@@ -544,6 +530,8 @@ class _CustomerOrdersTabState extends State<CustomerOrdersTab> {
                         ),
                       ),
                     ),
+                    if (showEReceiptButton) const SizedBox(width: 8),
+                  ],
                   if (showEReceiptButton)
                     Expanded(
                       child: SizedBox(
@@ -551,7 +539,8 @@ class _CustomerOrdersTabState extends State<CustomerOrdersTab> {
                         child: OutlinedButton.icon(
                           style: OutlinedButton.styleFrom(
                             foregroundColor: AppColors.figmaCoffee,
-                            side: const BorderSide(color: Color(0xFFD6C2B2)),
+                            side: const BorderSide(color: Color(0xFF98877A)),
+                            padding: const EdgeInsets.symmetric(horizontal: 10),
                             shape: RoundedRectangleBorder(
                               borderRadius: BorderRadius.circular(12),
                             ),
@@ -566,7 +555,7 @@ class _CustomerOrdersTabState extends State<CustomerOrdersTab> {
                             child: Text(
                               'Lihat E-Receipt',
                               style: GoogleFonts.plusJakartaSans(
-                                fontSize: 12.5,
+                                fontSize: 12,
                                 fontWeight: FontWeight.w700,
                               ),
                             ),
@@ -588,9 +577,8 @@ class _CustomerOrdersTabState extends State<CustomerOrdersTab> {
     OrderModel order,
   ) async {
     final auth = context.read<AuthProvider>();
-    final payRow = await MidtransPaymentService.instance.fetchPaymentRow(
-      order.id,
-    );
+    final payRow =
+        await MidtransPaymentService.instance.fetchPaymentRow(order.id);
     if (!context.mounted) return;
 
     final livePayStatus =
@@ -612,10 +600,8 @@ class _CustomerOrdersTabState extends State<CustomerOrdersTab> {
     }
 
     final email = order.customerEmail ?? auth.currentProfile?.email;
-    final ref =
-        payRow?['midtrans_order_id']?.toString() ??
-        payRow?['reference_number']?.toString() ??
-        order.effectivePaymentReference;
+    final ref = payRow?['midtrans_order_id']?.toString() ??
+        payRow?['reference_number']?.toString();
     final alreadyEmailed = payRow?['invoice_emailed_at'] != null;
 
     await CustomerReceiptDialog.show(
@@ -632,24 +618,8 @@ class _CustomerOrdersTabState extends State<CustomerOrdersTab> {
     BuildContext context,
     OrderModel order,
   ) async {
-    final sb = SupabaseService.instance;
-    if (!sb.isConnected && !(await sb.ensureConnected())) {
-      if (!context.mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text(
-            'Koneksi Supabase tidak tersedia. Pastikan perangkat terhubung ke internet.',
-          ),
-          backgroundColor: AppColors.berryRed,
-        ),
-      );
-      return;
-    }
-    if (!context.mounted) return;
-
-    final payRow = await MidtransPaymentService.instance.fetchPaymentRow(
-      order.id,
-    );
+    final payRow =
+        await MidtransPaymentService.instance.fetchPaymentRow(order.id);
     if (!context.mounted) return;
 
     if (payRow != null &&
@@ -661,26 +631,42 @@ class _CustomerOrdersTabState extends State<CustomerOrdersTab> {
       return;
     }
 
+    final existingMidtransId = payRow?['midtrans_order_id']?.toString() ??
+        payRow?['reference_number']?.toString();
+    if (existingMidtransId != null && existingMidtransId.isNotEmpty) {
+      final liveCheck = await MidtransPaymentService.instance.checkStatus(
+        orderId: order.id,
+        midtransOrderId: existingMidtransId,
+        customerEmail: order.customerEmail,
+      );
+      if (!context.mounted) return;
+      if (liveCheck.isPaid) {
+        context.read<OrderProvider>().markOrderPaidLocally(order.id);
+        context.read<OrderProvider>().refreshOrders();
+        await _handleOpenReceipt(
+          context,
+          order.copyWith(status: OrderStatuses.pending, paymentStatus: 'paid'),
+        );
+        return;
+      }
+    }
+
     final existingQr = payRow?['qr_string']?.toString();
     final existingQrUrl = payRow?['qr_url']?.toString();
     final existingVa = payRow?['va_number']?.toString();
-    final existingMidtransId =
-        payRow?['midtrans_order_id']?.toString() ??
-        payRow?['reference_number']?.toString();
     final expiresAt = payRow?['expires_at'] != null
         ? DateTime.tryParse(payRow!['expires_at'].toString())?.toLocal()
         : null;
     final notExpired =
-        expiresAt == null ||
-        expiresAt.isAfter(DateTime.now().add(const Duration(seconds: 30)));
+        expiresAt == null || expiresAt.isAfter(DateTime.now().add(const Duration(seconds: 30)));
 
     MidtransChargeResult charge;
     if (notExpired &&
         ((existingQr != null && existingQr.isNotEmpty) ||
             (existingQrUrl != null && existingQrUrl.isNotEmpty) ||
             (existingVa != null && existingVa.isNotEmpty))) {
-      final sandboxScanUrl = await MidtransPaymentService.instance
-          .getSandboxScanUrl(order.id);
+      final sandboxScanUrl =
+          await MidtransPaymentService.instance.getSandboxScanUrl(order.id);
       if (!context.mounted) return;
       charge = MidtransChargeResult(
         success: true,
@@ -693,8 +679,7 @@ class _CustomerOrdersTabState extends State<CustomerOrdersTab> {
         vaNumber: existingVa,
         bankName: payRow?['bank_name']?.toString(),
         expiresAt: expiresAt,
-        isSandbox:
-            sandboxScanUrl != null ||
+        isSandbox: sandboxScanUrl != null ||
             (existingQrUrl?.contains('sandbox') ?? true),
         sandboxScanUrl: sandboxScanUrl,
         simulatorUrl: order.resolvedPaymentMethod == 'transfer'
@@ -703,40 +688,6 @@ class _CustomerOrdersTabState extends State<CustomerOrdersTab> {
       );
     } else {
       final auth = context.read<AuthProvider>();
-      try {
-        await sb.ensureOrderSynced(order);
-      } on TimeoutException {
-        if (!context.mounted) return;
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text(
-              'Koneksi ke server timeout. Pastikan internet aktif lalu coba lagi.',
-            ),
-            backgroundColor: AppColors.berryRed,
-          ),
-        );
-        return;
-      } on StateError catch (e) {
-        if (!context.mounted) return;
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(e.message),
-            backgroundColor: AppColors.berryRed,
-          ),
-        );
-        return;
-      } catch (e) {
-        if (!context.mounted) return;
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('Gagal menyinkronkan pesanan: $e'),
-            backgroundColor: AppColors.berryRed,
-          ),
-        );
-        return;
-      }
-
-      if (!context.mounted) return;
       charge = await MidtransPaymentService.instance.createCharge(
         order: order,
         paymentType: order.resolvedPaymentMethod,
@@ -746,7 +697,9 @@ class _CustomerOrdersTabState extends State<CustomerOrdersTab> {
       if (!charge.success) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: Text(charge.errorMessage ?? 'Gagal memuat QRIS Midtrans.'),
+            content: Text(
+              charge.errorMessage ?? 'Gagal memuat QRIS Midtrans.',
+            ),
             backgroundColor: AppColors.berryRed,
           ),
         );
@@ -755,7 +708,7 @@ class _CustomerOrdersTabState extends State<CustomerOrdersTab> {
       if (charge.transactionStatus.toLowerCase() == 'settlement') {
         await _handleOpenReceipt(
           context,
-          order.copyWith(paymentStatus: 'paid'),
+          order.copyWith(status: OrderStatuses.pending, paymentStatus: 'paid'),
         );
         if (mounted) {
           context.read<OrderProvider>().refreshOrders();
@@ -785,47 +738,31 @@ class _CustomerOrdersTabState extends State<CustomerOrdersTab> {
 
   _OrderStatusBadge _resolveStatusBadge(OrderModel order) {
     final normalized = OrderStatuses.normalize(order.status);
-
-    if (normalized == OrderStatuses.cancelled) {
-      return const _OrderStatusBadge(
-        label: 'Dibatalkan',
-        color: AppColors.berryRed,
-        icon: Icons.cancel_outlined,
-      );
-    }
-
-    if (!order.isPaymentPaid) {
-      if (order.isCashPayment) {
-        return const _OrderStatusBadge(
-          label: 'Menunggu Bayar di Kasir',
-          color: Color(0xFF9A3412),
-          icon: Icons.payments_outlined,
-        );
-      }
-      return const _OrderStatusBadge(
-        label: 'Menunggu Pembayaran QRIS',
-        color: Color(0xFF9A3412),
-        icon: Icons.qr_code_2_rounded,
-      );
-    }
-
     switch (normalized) {
       case OrderStatuses.waitingValidation:
+        if (order.isPaymentPaid) {
+          return const _OrderStatusBadge(
+            label: 'Diproses Dapur',
+            color: AppColors.coldBrewBlue,
+            icon: Icons.soup_kitchen_outlined,
+          );
+        }
+        return const _OrderStatusBadge(
+          label: 'Menunggu Pembayaran',
+          color: AppColors.amberOrange,
+          icon: Icons.schedule,
+        );
       case OrderStatuses.pending:
       case OrderStatuses.processing:
-        return _OrderStatusBadge(
-          label: 'Diproses',
-          color: normalized == OrderStatuses.processing
-              ? AppColors.coldBrewBlue
-              : AppColors.figmaCoffee,
-          icon: normalized == OrderStatuses.processing
-              ? Icons.soup_kitchen_outlined
-              : Icons.receipt_long_rounded,
+        return const _OrderStatusBadge(
+          label: 'Diproses Dapur',
+          color: AppColors.coldBrewBlue,
+          icon: Icons.soup_kitchen_outlined,
         );
       case OrderStatuses.ready:
-        return _OrderStatusBadge(
-          label: order.isDelivery ? 'Siap Diantar' : 'Siap Diambil',
-          color: const Color(0xFF0F766E),
+        return const _OrderStatusBadge(
+          label: 'Siap Disajikan',
+          color: Color(0xFF0D9488),
           icon: Icons.notifications_active_outlined,
         );
       case OrderStatuses.delivering:
@@ -837,8 +774,14 @@ class _CustomerOrdersTabState extends State<CustomerOrdersTab> {
       case OrderStatuses.completed:
         return const _OrderStatusBadge(
           label: 'Selesai',
-          color: Color(0xFF166534),
+          color: AppColors.matchaGreen,
           icon: Icons.check_circle_outline,
+        );
+      case OrderStatuses.cancelled:
+        return const _OrderStatusBadge(
+          label: 'Dibatalkan',
+          color: AppColors.berryRed,
+          icon: Icons.cancel_outlined,
         );
       default:
         final fallbackText = order.status.trim().isEmpty
@@ -846,7 +789,7 @@ class _CustomerOrdersTabState extends State<CustomerOrdersTab> {
             : order.status.trim();
         return _OrderStatusBadge(
           label: fallbackText,
-          color: const Color(0xFF4B5563),
+          color: const Color(0xFF6B7280),
           icon: Icons.help_outline_rounded,
         );
     }

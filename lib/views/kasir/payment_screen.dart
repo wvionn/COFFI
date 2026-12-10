@@ -3,6 +3,7 @@ import 'package:google_fonts/google_fonts.dart';
 import 'package:provider/provider.dart';
 import 'package:qr_flutter/qr_flutter.dart';
 import '../../core/constants/app_colors.dart';
+import '../../core/constants/order_status.dart';
 import '../../core/utils/currency_formatter.dart';
 import '../../providers/auth_provider.dart';
 import '../../providers/cart_provider.dart';
@@ -105,8 +106,8 @@ class _PaymentScreenState extends State<PaymentScreen> {
     final cashier = auth.currentProfile;
     final order = await orderProvider.checkout(
       orderType: cart.orderType,
-      tableId: cart.selectedTable?.id,
-      tableNumber: cart.selectedTable?.tableNumber,
+      tableId: null,
+      tableNumber: null,
       customerName: cart.customerName.isNotEmpty
           ? cart.customerName
           : 'Pelanggan',
@@ -121,6 +122,8 @@ class _PaymentScreenState extends State<PaymentScreen> {
               ? submittedRef
               : null,
       generalNotes: cart.generalNotes,
+      initialStatus: OrderStatuses.processing,
+      initialPaymentStatus: 'paid',
     );
 
     if (!mounted || !context.mounted) return;
@@ -161,8 +164,11 @@ class _PaymentScreenState extends State<PaymentScreen> {
       );
     } else {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Gagal menyimpan pesanan! Coba lagi.'),
+        SnackBar(
+          content: Text(
+            orderProvider.errorMessage ??
+                'Gagal menyimpan pesanan! Coba lagi.',
+          ),
           backgroundColor: AppColors.berryRed,
         ),
       );

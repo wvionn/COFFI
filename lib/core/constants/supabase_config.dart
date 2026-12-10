@@ -13,6 +13,9 @@ class SupabaseConfig {
   static const String keyAnonKey = 'cafeku_supabase_anon_key';
   static const String keyUseMock = 'cafeku_use_mock_data';
 
+  static String _normalizeUrl(String raw) =>
+      raw.trim().replaceAll(RegExp(r'/+$'), '');
+
   static bool isConfigured() {
     return supabaseUrl.trim().isNotEmpty &&
         supabaseAnonKey.trim().isNotEmpty &&
@@ -27,7 +30,7 @@ class SupabaseConfig {
       final envUrl = dotenv.env['SUPABASE_URL'];
       final envKey = dotenv.env['SUPABASE_ANON_KEY'];
       if (envUrl != null && envUrl.trim().isNotEmpty) {
-        supabaseUrl = envUrl.trim();
+        supabaseUrl = _normalizeUrl(envUrl);
       }
       if (envKey != null && envKey.trim().isNotEmpty) {
         supabaseAnonKey = envKey.trim();
@@ -47,10 +50,10 @@ class SupabaseConfig {
       final savedUrl = prefs.getString(keyUrl);
       final savedKey = prefs.getString(keyAnonKey);
       if (savedUrl != null && savedUrl.isNotEmpty) {
-        supabaseUrl = savedUrl;
+        supabaseUrl = _normalizeUrl(savedUrl);
       }
       if (savedKey != null && savedKey.isNotEmpty) {
-        supabaseAnonKey = savedKey;
+        supabaseAnonKey = savedKey.trim();
       }
     } catch (e) {
       debugPrint('Notice: SharedPreferences error: $e');
@@ -58,10 +61,12 @@ class SupabaseConfig {
   }
 
   static Future<void> saveConfig(String url, String key) async {
-    supabaseUrl = url;
-    supabaseAnonKey = key;
+    final normalizedUrl = _normalizeUrl(url);
+    final trimmedKey = key.trim();
+    supabaseUrl = normalizedUrl;
+    supabaseAnonKey = trimmedKey;
     final prefs = await SharedPreferences.getInstance();
-    await prefs.setString(keyUrl, url);
-    await prefs.setString(keyAnonKey, key);
+    await prefs.setString(keyUrl, normalizedUrl);
+    await prefs.setString(keyAnonKey, trimmedKey);
   }
 }

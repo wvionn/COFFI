@@ -5,7 +5,6 @@ import '../../core/constants/app_colors.dart';
 import '../../core/utils/currency_formatter.dart';
 import '../../providers/cart_provider.dart';
 import 'payment_screen.dart';
-import 'widgets/table_selector_sheet.dart';
 
 class CartCheckoutScreen extends StatefulWidget {
   const CartCheckoutScreen({super.key});
@@ -302,83 +301,6 @@ class _CartCheckoutScreenState extends State<CartCheckoutScreen> {
                                   ),
                                 ],
                               ),
-                              if (cart.isDineIn) ...[
-                                const SizedBox(height: 10),
-                                InkWell(
-                                  borderRadius: BorderRadius.circular(12),
-                                  onTap: () {
-                                    showModalBottomSheet<void>(
-                                      context: context,
-                                      isScrollControlled: true,
-                                      backgroundColor: Colors.transparent,
-                                      builder: (_) =>
-                                          const TableSelectorSheet(),
-                                    );
-                                  },
-                                  child: Container(
-                                    width: double.infinity,
-                                    padding: const EdgeInsets.symmetric(
-                                      horizontal: 14,
-                                      vertical: 11,
-                                    ),
-                                    decoration: BoxDecoration(
-                                      color: cart.selectedTable != null
-                                          ? AppColors.activePillCream
-                                                .withOpacity(0.45)
-                                          : const Color(0xFFFAFAFA),
-                                      borderRadius: BorderRadius.circular(12),
-                                      border: Border.all(
-                                        color: cart.selectedTable != null
-                                            ? AppColors.roastedCoffee
-                                            : const Color(0xFFE5E7EB),
-                                      ),
-                                    ),
-                                    child: Row(
-                                      children: [
-                                        const Icon(
-                                          Icons.table_restaurant_rounded,
-                                          size: 18,
-                                          color: AppColors.roastedCoffee,
-                                        ),
-                                        const SizedBox(width: 8),
-                                        Expanded(
-                                          child: Text(
-                                            cart.selectedTable != null
-                                                ? 'Meja ${cart.selectedTable!.tableNumber} (${cart.selectedTable!.area})'
-                                                : 'Pilih Nomor Meja (Opsional)',
-                                            style: GoogleFonts.plusJakartaSans(
-                                              fontSize: 12.5,
-                                              fontWeight: FontWeight.w700,
-                                              color: cart.selectedTable != null
-                                                  ? AppColors.espressoDark
-                                                  : AppColors.textSecondary,
-                                            ),
-                                          ),
-                                        ),
-                                        if (cart.selectedTable != null)
-                                          InkWell(
-                                            onTap: () =>
-                                                cart.setSelectedTable(null),
-                                            child: const Padding(
-                                              padding: EdgeInsets.all(2),
-                                              child: Icon(
-                                                Icons.close_rounded,
-                                                size: 16,
-                                                color: AppColors.textMuted,
-                                              ),
-                                            ),
-                                          )
-                                        else
-                                          const Icon(
-                                            Icons.chevron_right_rounded,
-                                            size: 18,
-                                            color: AppColors.textMuted,
-                                          ),
-                                      ],
-                                    ),
-                                  ),
-                                ),
-                              ],
 
                               const SizedBox(height: 14),
                               Text(

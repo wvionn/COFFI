@@ -266,9 +266,27 @@ class LocalSyncStore {
   // READ GETTERS (sorted newest first where relevant)
   // -------------------------------------------------------------------------
 
+  static List<OrderItemModel> sortOrderItems(List<OrderItemModel> items) {
+    final sorted = List<OrderItemModel>.from(items);
+    sorted.sort((a, b) {
+      final nameCmp = a.productName.toLowerCase().compareTo(
+        b.productName.toLowerCase(),
+      );
+      if (nameCmp != 0) return nameCmp;
+      final notesCmp = (a.notes ?? '').toLowerCase().compareTo(
+        (b.notes ?? '').toLowerCase(),
+      );
+      return notesCmp != 0 ? notesCmp : a.id.compareTo(b.id);
+    });
+    return sorted;
+  }
+
   List<ProductModel> getCachedProducts() {
     final list = _products.values.toList()
-      ..sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
+      ..sort((a, b) {
+        final nameCmp = a.name.toLowerCase().compareTo(b.name.toLowerCase());
+        return nameCmp != 0 ? nameCmp : a.id.compareTo(b.id);
+      });
     return list;
   }
 
@@ -292,7 +310,6 @@ class LocalSyncStore {
     String orderId, {
     String? customerId,
     String? email,
-    bool deferPersist = false,
   }) async {
     await ensureLoaded();
     bool changed = false;
@@ -312,7 +329,7 @@ class LocalSyncStore {
         changed = true;
       }
     }
-    if (changed && !deferPersist) {
+    if (changed) {
       await _persistOrderOwners();
     }
   }
@@ -381,11 +398,7 @@ class LocalSyncStore {
   // LOCAL WRITE OPERATIONS (always mark is_synced = 0 unless explicitly synced)
   // -------------------------------------------------------------------------
 
-  Future<void> upsertProduct(
-    ProductModel product, {
-    int isSynced = 0,
-    bool deferPersist = false,
-  }) async {
+  Future<void> upsertProduct(ProductModel product, {int isSynced = 0}) async {
     await ensureLoaded();
     _pendingDeletedProductIds.remove(product.id);
     _products[product.id] = product.copyWith(
@@ -393,10 +406,8 @@ class LocalSyncStore {
       updatedAt: product.updatedAt ?? DateTime.now(),
     );
     _emitStatus();
-    if (!deferPersist) {
-      await _persistProducts();
-      await _persistDeletedProducts();
-    }
+    await _persistProducts();
+    await _persistDeletedProducts();
   }
 
   Future<void> markProductSynced(String productId) async {
@@ -426,12 +437,18 @@ class LocalSyncStore {
   Future<void> upsertOrder(
     OrderModel order, {
     int isSynced = 0,
-    bool deferPersist = false,
+    bool preserveItemSyncFlags = false,
   }) async {
     await ensureLoaded();
-    final updatedItems = order.items
-        .map((i) => i.copyWith(isSynced: isSynced))
-        .toList();
+    final updatedItems = sortOrderItems(
+      order.items
+          .map(
+            (i) => i.copyWith(
+              isSynced: preserveItemSyncFlags ? i.isSynced : isSynced,
+            ),
+          )
+          .toList(),
+    );
     _orders[order.id] = order.copyWith(
       items: updatedItems,
       isSynced: isSynced,
@@ -442,41 +459,80 @@ class LocalSyncStore {
         cid.isNotEmpty &&
         _orderOwnerByOrderId[order.id] != cid) {
       _orderOwnerByOrderId[order.id] = cid;
-      if (!deferPersist) {
-        await _persistOrderOwners();
-      }
+      await _persistOrderOwners();
     }
     _emitStatus();
-    if (!deferPersist) {
-      await _persistOrders();
-    }
+    await _persistOrders();
   }
 
-  Future<void> upsertPayment(
-    PaymentModel payment, {
+  /// Updates a single order item's `isCompleted` state while preserving its
+  /// per-item `isSynced` flag (so `mergeRemoteOrders` never reverts an in-flight
+  /// Dapur checklist toggle before Supabase commits).
+  Future<bool> updateOrderItemCompleted(
+    String orderId,
+    String itemId,
+    bool isCompleted, {
     int isSynced = 0,
-    bool deferPersist = false,
+    bool onlyIfClean = false,
   }) async {
+    await ensureLoaded();
+    final order = _orders[orderId];
+    if (order == null) return false;
+    final itemIdx = order.items.indexWhere((i) => i.id == itemId);
+    if (itemIdx == -1) return false;
+    final currentItem = order.items[itemIdx];
+    if (onlyIfClean && currentItem.isSynced == 0) {
+      return false;
+    }
+    if (currentItem.isCompleted == isCompleted &&
+        currentItem.isSynced == isSynced) {
+      return false;
+    }
+    final updatedItems = List<OrderItemModel>.from(order.items);
+    updatedItems[itemIdx] = currentItem.copyWith(
+      isCompleted: isCompleted,
+      isSynced: isSynced,
+    );
+    _orders[orderId] = order.copyWith(items: sortOrderItems(updatedItems));
+    _emitStatus();
+    await _persistOrders();
+    return true;
+  }
+
+  /// Marks every item in [orderId] as completed while keeping per-item `isSynced`.
+  Future<bool> markAllOrderItemsCompletedLocal(
+    String orderId, {
+    int isSynced = 0,
+  }) async {
+    await ensureLoaded();
+    final order = _orders[orderId];
+    if (order == null) return false;
+    final updatedItems = sortOrderItems(
+      order.items
+          .map((i) => i.copyWith(isCompleted: true, isSynced: isSynced))
+          .toList(),
+    );
+    _orders[orderId] = order.copyWith(items: updatedItems);
+    _emitStatus();
+    await _persistOrders();
+    return true;
+  }
+
+  Future<void> upsertPayment(PaymentModel payment, {int isSynced = 0}) async {
     await ensureLoaded();
     _payments[payment.id] = payment.copyWith(isSynced: isSynced);
     _emitStatus();
-    if (!deferPersist) {
-      await _persistPayments();
-    }
+    await _persistPayments();
   }
 
-  Future<void> markOrderAndChildrenSynced(
-    String orderId, {
-    bool deferPersist = false,
-  }) async {
+  Future<void> markOrderAndChildrenSynced(String orderId) async {
     final existing = _orders[orderId];
-    bool changedOrder = false;
     if (existing != null) {
       _orders[orderId] = existing.copyWith(
         isSynced: 1,
         items: existing.items.map((i) => i.copyWith(isSynced: 1)).toList(),
       );
-      changedOrder = true;
+      await _persistOrders();
     }
     bool changedPay = false;
     for (final entry in _payments.entries.toList()) {
@@ -485,25 +541,8 @@ class LocalSyncStore {
         changedPay = true;
       }
     }
+    if (changedPay) await _persistPayments();
     _emitStatus();
-    if (!deferPersist) {
-      await Future.wait([
-        if (changedOrder) _persistOrders(),
-        if (changedPay) _persistPayments(),
-      ]);
-    }
-  }
-
-  /// Flushes checkout-related local caches in parallel after a deferred write.
-  Future<void> persistCheckoutState() async {
-    await Future.wait([
-      _persistOrders(),
-      _persistOrderOwners(),
-      _persistPayments(),
-      _persistProducts(),
-      _persistDeletedProducts(),
-      _persistMovements(),
-    ]);
   }
 
   Future<void> markOrderItemSynced(String orderId, String itemId) async {
@@ -528,14 +567,11 @@ class LocalSyncStore {
   Future<void> upsertStockMovement(
     StockMovementModel movement, {
     int isSynced = 0,
-    bool deferPersist = false,
   }) async {
     await ensureLoaded();
     _stockMovements[movement.id] = movement.copyWith(isSynced: isSynced);
     _emitStatus();
-    if (!deferPersist) {
-      await _persistMovements();
-    }
+    await _persistMovements();
   }
 
   Future<void> markStockMovementSynced(String movementId) async {
@@ -755,22 +791,42 @@ class LocalSyncStore {
         continue;
       }
       final existingLocal = _orders[r.id];
+      final existingItemsById = {
+        for (final li in (existingLocal?.items ?? const <OrderItemModel>[]))
+          li.id: li,
+      };
       final dirtyItems = dirtyItemsByOrder[r.id];
-      final resolvedItems = r.items.isNotEmpty
-          ? r.items.map((remoteItem) {
-              if (dirtyItems != null && dirtyItems.containsKey(remoteItem.id)) {
-                return dirtyItems[remoteItem.id]!;
-              }
-              return remoteItem.copyWith(isSynced: 1);
-            }).toList()
-          : (existingLocal?.items
-                    .where(
-                      (i) =>
-                          !deletedOrderIds.contains(i.orderId) &&
-                          (i.orderId.isEmpty || i.orderId == r.id),
-                    )
-                    .toList() ??
-                const <OrderItemModel>[]);
+      final resolvedItems = sortOrderItems(
+        r.items.isNotEmpty
+            ? r.items.map((remoteItem) {
+                if (dirtyItems != null && dirtyItems.containsKey(remoteItem.id)) {
+                  return dirtyItems[remoteItem.id]!;
+                }
+                final localMatch = existingItemsById[remoteItem.id];
+                final hasGenericName =
+                    remoteItem.productName.trim().isEmpty ||
+                    remoteItem.productName.trim().toLowerCase() == 'item';
+                final resolvedName =
+                    (hasGenericName &&
+                        localMatch != null &&
+                        localMatch.productName.trim().isNotEmpty &&
+                        localMatch.productName.trim().toLowerCase() != 'item')
+                    ? localMatch.productName
+                    : remoteItem.productName;
+                return remoteItem.copyWith(
+                  productName: resolvedName,
+                  isSynced: 1,
+                );
+              }).toList()
+            : (existingLocal?.items
+                      .where(
+                        (i) =>
+                            !deletedOrderIds.contains(i.orderId) &&
+                            (i.orderId.isEmpty || i.orderId == r.id),
+                      )
+                      .toList() ??
+                  const <OrderItemModel>[]),
+      );
       final localPay = getPaymentForOrder(r.id);
       merged[r.id] = r.copyWith(
         customerId: preservedCustomerId,

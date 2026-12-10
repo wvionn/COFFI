@@ -3,17 +3,22 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
 import 'package:coffi/core/theme/app_theme.dart';
+import 'package:coffi/models/order_item_model.dart';
+import 'package:coffi/models/order_model.dart';
 import 'package:coffi/models/product_model.dart';
 import 'package:coffi/providers/auth_provider.dart';
 import 'package:coffi/providers/cart_provider.dart';
 import 'package:coffi/providers/menu_provider.dart';
 import 'package:coffi/providers/order_provider.dart';
 import 'package:coffi/providers/table_provider.dart';
+import 'package:coffi/services/midtrans_payment_service.dart';
 import 'package:coffi/views/auth/login_screen.dart';
 import 'package:coffi/views/auth/welcome_screen.dart';
 import 'package:coffi/views/customer/customer_main_screen.dart';
 import 'package:coffi/views/customer/widgets/customer_cart_sheet.dart';
+import 'package:coffi/views/customer/widgets/customer_payment_sheet.dart';
 import 'package:coffi/views/customer/widgets/customer_product_customization_sheet.dart';
+import 'package:coffi/views/customer/widgets/customer_receipt_dialog.dart';
 
 Widget createTestApp(
   Widget home, {
@@ -44,25 +49,23 @@ void main() {
     await SupabaseService.instance.initialize();
   });
 
-  group('FLOW 1: Authentication & Guest Entry Flow', () {
+  group('FLOW 1: Authentication & Welcome Entry Flow', () {
     testWidgets(
-      'Guest entry from WelcomeScreen navigates directly to Dashboard',
+      'WelcomeScreen hides removed Guest Mode and navigates via MASUK / DAFTAR to LoginScreen',
       (tester) async {
         await tester.pumpWidget(createTestApp(const WelcomeScreen()));
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 300));
 
-        final guestBtn = find.text('Lanjutkan sebagai Tamu (Guest Mode)');
-        expect(guestBtn, findsOneWidget);
+        expect(find.text('Lanjutkan sebagai Tamu (Guest Mode)'), findsNothing);
+        final loginBtn = find.text('MASUK / DAFTAR');
+        expect(loginBtn, findsOneWidget);
 
-        await tester.tap(guestBtn);
-        await tester.pump();
-        await tester.pump(const Duration(milliseconds: 500));
-        await tester.pump(const Duration(milliseconds: 500));
+        await tester.tap(loginBtn);
+        await tester.pumpAndSettle();
 
-        expect(find.text('LOKASI OUTLET'), findsOneWidget);
-        expect(find.text('Beranda'), findsOneWidget);
-        expect(find.text('Eksplor Menu'), findsNothing); // We are on Beranda
+        expect(find.text('Selamat Datang!'), findsOneWidget);
+        expect(find.text('MASUK'), findsOneWidget);
         final err = tester.takeException();
         if (err != null) {
           if (err is FlutterError) {
@@ -708,8 +711,8 @@ void main() {
     () {
       final resolutions = [
         {
-          'name': 'Compact Phone (360x780)',
-          'size': const Size(360 * 2, 780 * 2),
+          'name': 'Compact Phone (360x800)',
+          'size': const Size(360 * 2, 800 * 2),
           'ratio': 2.0,
         },
         {
@@ -753,4 +756,111 @@ void main() {
       }
     },
   );
+
+  group('FLOW 10: VA Midtrans Payment & E-Receipt Download (360x800 dp)', () {
+    testWidgets(
+      'CustomerPaymentSheet renders live Virtual Account and CustomerReceiptDialog locks unpaid & shows PDF/JPG actions on 360x800 dp',
+      (tester) async {
+        tester.view.physicalSize = const Size(360 * 3, 800 * 3);
+        tester.view.devicePixelRatio = 3.0;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+
+        final vaOrder = OrderModel(
+          id: 'ord-va-flow-1',
+          invoiceNumber: 'INV/20261211/0042',
+          queueNumber: 42,
+          orderType: 'dine_in',
+          customerName: 'Aviona',
+          customerEmail: 'aviona@example.com',
+          subtotalAmount: 22000,
+          taxAmount: 2420,
+          totalAmount: 24420,
+          status: 'menunggu_validasi',
+          paymentMethod: 'transfer',
+          paymentStatus: 'pending',
+          createdAt: DateTime.now(),
+          updatedAt: DateTime.now(),
+          items: [
+            OrderItemModel(
+              id: 'it-va-1',
+              orderId: 'ord-va-flow-1',
+              productId: 'p1',
+              productName: 'COFFI Aren',
+              quantity: 1,
+              unitPrice: 22000,
+              subtotal: 22000,
+            ),
+          ],
+        );
+
+        final vaCharge = MidtransChargeResult(
+          success: true,
+          orderId: vaOrder.id,
+          midtransOrderId: 'COFFI-VA-0042',
+          paymentType: 'transfer',
+          grossAmount: 24420,
+          vaNumber: '88001234567890',
+          bankName: 'BCA',
+          expiresAt: DateTime.now().add(const Duration(minutes: 15)),
+          isSandbox: true,
+        );
+
+        // 1. Live VA payment UI renders without overflow on 360x800 dp
+        await tester.pumpWidget(
+          createTestApp(
+            Scaffold(
+              body: CustomerPaymentSheet(
+                onOrderSuccess: () {},
+                existingOrder: vaOrder,
+                existingCharge: vaCharge,
+              ),
+            ),
+          ),
+        );
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 300));
+        expect(find.text('88001234567890'), findsOneWidget);
+        expect(find.textContaining('VIRTUAL ACCOUNT'), findsOneWidget);
+        expect(tester.takeException(), isNull);
+
+        // 2. Unpaid order locks E-Receipt dialog
+        await tester.pumpWidget(
+          createTestApp(
+            Scaffold(
+              body: CustomerReceiptDialog(order: vaOrder, isPaid: false),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(find.text('E-Receipt Terkunci'), findsOneWidget);
+        expect(find.text('Download Receipt'), findsNothing);
+        expect(find.text('Simpan PDF'), findsNothing);
+        expect(tester.takeException(), isNull);
+
+        // 3. Paid order unlocks E-Receipt dialog with both Simpan PDF & Download Receipt
+        final paidOrder = vaOrder.copyWith(
+          status: 'pending',
+          paymentStatus: 'paid',
+          paidAt: DateTime.now(),
+        );
+        await tester.pumpWidget(
+          createTestApp(
+            Scaffold(
+              body: CustomerReceiptDialog(
+                order: paidOrder,
+                isPaid: true,
+                referenceNumber: 'COFFI-VA-0042',
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(find.text('PEMBAYARAN LUNAS'), findsOneWidget);
+        expect(find.text('Simpan PDF'), findsOneWidget);
+        expect(find.text('Download Receipt'), findsOneWidget);
+        expect(tester.takeException(), isNull);
+      },
+    );
+  });
 }

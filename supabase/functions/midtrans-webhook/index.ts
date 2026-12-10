@@ -14,25 +14,14 @@ async function sha512Hex(input: string): Promise<string> {
     .join("");
 }
 
-async function updateOrderStatusSafe(
-  supabase: ReturnType<typeof createClient>,
-  orderId: string,
-  newStatus: string,
-  nowIso: string,
-) {
-  const { error } = await supabase
-    .from("orders")
-    .update({ status: newStatus, updated_at: nowIso })
-    .eq("id", orderId);
-  if (error) {
-    await supabase
-      .from("orders")
-      .update({ status: newStatus })
-      .eq("id", orderId);
+function makeQueueNumber(
+  invoiceNumber: string,
+  explicitQueueNumber?: unknown,
+): string {
+  const explicitNum = Number(explicitQueueNumber);
+  if (Number.isFinite(explicitNum) && explicitNum > 0) {
+    return `#${String(Math.floor(explicitNum)).padStart(2, "0")}`;
   }
-}
-
-function makeQueueNumber(invoiceNumber: string): string {
   const match = /(\d+)$/.exec((invoiceNumber || "").trim());
   if (match) {
     const num = parseInt(match[1], 10);
@@ -146,18 +135,11 @@ Deno.serve(async (req: Request) => {
         );
       }
 
-      const wasAlreadyPaid =
-        String(paymentRow.payment_status || "").toLowerCase() === "paid";
-      const resolvedPaidAt =
-        wasAlreadyPaid && paymentRow.paid_at
-          ? String(paymentRow.paid_at)
-          : nowIso;
-
       // Mark payment as paid
       const payUpdate: Record<string, unknown> = {
         payment_status: "paid",
         amount_paid: settledGross > 0 ? settledGross : expectedTotal,
-        paid_at: resolvedPaidAt,
+        paid_at: nowIso,
         reference_number: midtransOrderId,
       };
       if (transactionId) payUpdate.midtrans_transaction_id = transactionId;
@@ -171,43 +153,36 @@ Deno.serve(async (req: Request) => {
           .from("payments")
           .update({
             payment_status: "paid",
-            paid_at: resolvedPaidAt,
+            paid_at: nowIso,
             reference_number: midtransOrderId,
           })
           .eq("order_id", orderId);
       }
 
-      // Move newly settled digital order directly into Kitchen KDS (`pending`)
-      // without waiting for cashier validation, while never regressing orders
-      // already in progress, completed, or cancelled.
-      const currentOrderStatus = String(orderRow?.status || "")
-        .trim()
-        .toLowerCase();
+      // Auto-transition menunggu_validasi -> pending so paid orders enter Kitchen KDS queue immediately
+      const currentStatus = String(orderRow?.status || "").trim().toLowerCase();
       if (
-        orderRow &&
-        (currentOrderStatus === "menunggu_validasi" ||
-          currentOrderStatus === "waiting_validation" ||
-          currentOrderStatus === "")
+        currentStatus === "menunggu_validasi" ||
+        currentStatus === "waiting_validation"
       ) {
-        await updateOrderStatusSafe(supabase, orderId, "pending", nowIso);
+        const { error: statusErr } = await supabase
+          .from("orders")
+          .update({ status: "pending", updated_at: nowIso })
+          .eq("id", orderId);
+        if (statusErr) {
+          await supabase
+            .from("orders")
+            .update({ status: "pending" })
+            .eq("id", orderId);
+        }
       }
 
-      // Auto-send HTML invoice email (LUNAS) once if not yet emailed
+      // Auto-send HTML invoice email if not yet emailed
       let emailResult = { sent: false, message: "Skipped" };
-      const { data: latestPayRows } = await supabase
-        .from("payments")
-        .select("invoice_emailed_at")
-        .eq("order_id", orderId)
-        .limit(1);
-      const alreadyEmailed = Boolean(
-        paymentRow.invoice_emailed_at || latestPayRows?.[0]?.invoice_emailed_at,
-      );
-      if (alreadyEmailed) {
-        emailResult = { sent: true, message: "Invoice sudah terkirim sebelumnya." };
-      } else if (orderRow) {
+      if (!paymentRow.invoice_emailed_at && orderRow) {
         let recipientEmail = String(orderRow.customer_email || "").trim();
 
-        // Fallback: check profiles.email if customer_id is set
+        // Fallback 1: check profiles.email if customer_id is set
         if (!recipientEmail && orderRow.customer_id) {
           const { data: prof } = await supabase
             .from("profiles")
@@ -215,6 +190,18 @@ Deno.serve(async (req: Request) => {
             .eq("id", orderRow.customer_id)
             .maybeSingle();
           if (prof?.email) recipientEmail = String(prof.email).trim();
+        }
+
+        // Fallback 2: check Supabase Auth user email by customer_id
+        if (!recipientEmail && orderRow.customer_id) {
+          try {
+            const { data: authUserRes } = await supabase.auth.admin.getUserById(
+              String(orderRow.customer_id),
+            );
+            if (authUserRes?.user?.email) {
+              recipientEmail = String(authUserRes.user.email).trim();
+            }
+          } catch (_) {}
         }
 
         if (
@@ -264,37 +251,80 @@ Deno.serve(async (req: Request) => {
           const totalAmount = Number(
             orderRow.total_amount ?? subtotalAmount + taxAmount,
           );
-          const outletName = String(storeRow?.outlet_name || "COFFI Bekasi");
-          const taxLabel = String(
-            orderRow.tax_label ||
-              (storeRow?.tax_label
-                ? `${storeRow.tax_label} (${storeRow.tax_rate ?? 11}%)`
-                : "Pajak"),
-          );
 
-          emailResult = await dispatchInvoiceEmailViaResend({
-            toEmail: recipientEmail,
-            outletName,
-            invoiceNumber,
-            queueNumber: makeQueueNumber(invoiceNumber),
-            customerName: String(orderRow.customer_name || "Pelanggan"),
-            orderType: String(orderRow.order_type || "dine_in"),
-            paymentMethod: String(paymentRow.payment_method || "qris"),
-            paymentStatus: "paid",
-            createdAtIso: String(orderRow.created_at || nowIso),
-            subtotalAmount,
-            taxLabel,
-            taxAmount,
-            totalAmount,
-            orderNotes: orderRow.notes ? String(orderRow.notes) : null,
-            items,
-          });
+          // Atomically claim invoice_emailed_at before dispatching SMTP to prevent duplicate emails
+          const { data: claimedRows } =
+            totalAmount > 0
+              ? await supabase
+                  .from("payments")
+                  .update({ invoice_emailed_at: nowIso })
+                  .eq("order_id", orderId)
+                  .is("invoice_emailed_at", null)
+                  .select("id")
+              : { data: [] };
 
-          if (emailResult.sent) {
-            await supabase
-              .from("payments")
-              .update({ invoice_emailed_at: new Date().toISOString() })
-              .eq("order_id", orderId);
+          if (claimedRows && claimedRows.length > 0) {
+            const outletName = String(storeRow?.outlet_name || "COFFI Bekasi");
+            const taxLabel = String(
+              orderRow.tax_label ||
+                (storeRow?.tax_label
+                  ? `${storeRow.tax_label} (${storeRow.tax_rate ?? 11}%)`
+                  : "Pajak"),
+            );
+
+            const emailTask = (async () => {
+              try {
+                const res = await dispatchInvoiceEmailViaResend({
+                  toEmail: recipientEmail,
+                  outletName,
+                  invoiceNumber,
+                  queueNumber: makeQueueNumber(
+                    invoiceNumber,
+                    orderRow.queue_number,
+                  ),
+                  customerName: String(orderRow.customer_name || "Pelanggan"),
+                  orderType: String(orderRow.order_type || "dine_in"),
+                  paymentMethod: String(paymentRow.payment_method || "qris"),
+                  paymentStatus: "paid",
+                  createdAtIso: String(orderRow.created_at || nowIso),
+                  subtotalAmount,
+                  taxLabel,
+                  taxAmount,
+                  totalAmount,
+                  orderNotes: orderRow.notes ? String(orderRow.notes) : null,
+                  items,
+                });
+                if (!res.sent) {
+                  await supabase
+                    .from("payments")
+                    .update({ invoice_emailed_at: null })
+                    .eq("order_id", orderId);
+                }
+                return res;
+              } catch (bgErr) {
+                console.error("Webhook background email error:", bgErr);
+                await supabase
+                  .from("payments")
+                  .update({ invoice_emailed_at: null })
+                  .eq("order_id", orderId);
+                return { sent: false, message: String(bgErr) };
+              }
+            })();
+
+            if (
+              typeof EdgeRuntime !== "undefined" &&
+              typeof EdgeRuntime.waitUntil === "function"
+            ) {
+              EdgeRuntime.waitUntil(emailTask);
+              emailResult = {
+                sent: true,
+                message: `Receipt sedang dikirim ke ${recipientEmail}`,
+              };
+            } else {
+              emailResult = await emailTask;
+            }
+          } else {
+            emailResult = { sent: true, message: "Already emailed" };
           }
         }
       }
@@ -323,7 +353,16 @@ Deno.serve(async (req: Request) => {
         .from("payments")
         .update({ payment_status: "failed" })
         .eq("order_id", orderId);
-      await updateOrderStatusSafe(supabase, orderId, "dibatalkan", nowIso);
+      const { error: failErr } = await supabase
+        .from("orders")
+        .update({ status: "dibatalkan", updated_at: nowIso })
+        .eq("id", orderId);
+      if (failErr) {
+        await supabase
+          .from("orders")
+          .update({ status: "dibatalkan" })
+          .eq("id", orderId);
+      }
     }
 
     return new Response(

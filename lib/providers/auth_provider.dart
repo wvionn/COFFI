@@ -33,7 +33,7 @@ class AuthProvider extends ChangeNotifier {
       return profile != null;
     } catch (e) {
       _isLoading = false;
-      _errorMessage = e.toString();
+      _errorMessage = e.toString().replaceFirst('Exception: ', '');
       notifyListeners();
       return false;
     }
@@ -60,7 +60,7 @@ class AuthProvider extends ChangeNotifier {
       return profile != null;
     } catch (e) {
       _isLoading = false;
-      _errorMessage = e.toString();
+      _errorMessage = e.toString().replaceFirst('Exception: ', '');
       notifyListeners();
       return false;
     }
@@ -79,7 +79,7 @@ class AuthProvider extends ChangeNotifier {
       return true;
     } catch (e) {
       _isLoading = false;
-      _errorMessage = e.toString();
+      _errorMessage = e.toString().replaceFirst('Exception: ', '');
       notifyListeners();
       return false;
     }
@@ -111,6 +111,8 @@ class AuthProvider extends ChangeNotifier {
   Future<bool> updateProfile({
     required String fullName,
     String? phone,
+    String? avatarUrl,
+    bool clearAvatar = false,
   }) async {
     _isLoading = true;
     _errorMessage = null;
@@ -119,6 +121,8 @@ class AuthProvider extends ChangeNotifier {
       final updated = await _authService.updateCurrentProfile(
         fullName: fullName,
         phone: phone,
+        avatarUrl: avatarUrl,
+        clearAvatar: clearAvatar,
       );
       _currentProfile = updated;
       _isLoading = false;
@@ -126,7 +130,7 @@ class AuthProvider extends ChangeNotifier {
       return updated != null;
     } catch (e) {
       _isLoading = false;
-      _errorMessage = e.toString();
+      _errorMessage = e.toString().replaceFirst('Exception: ', '');
       notifyListeners();
       return false;
     }

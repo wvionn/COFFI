@@ -4,6 +4,7 @@ class ProfileModel {
   final String role; // 'admin', 'kasir', 'dapur', 'user'
   final String? email;
   final String? phone;
+  final String? avatarUrl;
   final bool isActive;
 
   ProfileModel({
@@ -12,6 +13,7 @@ class ProfileModel {
     required this.role,
     this.email,
     this.phone,
+    this.avatarUrl,
     this.isActive = true,
   });
 
@@ -27,12 +29,14 @@ class ProfileModel {
   }
 
   factory ProfileModel.fromMap(Map<String, dynamic> map) {
+    final rawAvatar = map['avatar_url']?.toString().trim();
     return ProfileModel(
       id: map['id']?.toString() ?? '',
       fullName: map['full_name']?.toString() ?? 'Staf',
       role: map['role']?.toString().toLowerCase() ?? 'kasir',
       email: map['email']?.toString(),
       phone: map['phone']?.toString(),
+      avatarUrl: (rawAvatar != null && rawAvatar.isNotEmpty) ? rawAvatar : null,
       isActive: map['is_active'] == null ? true : (map['is_active'] as bool),
     );
   }
@@ -54,6 +58,8 @@ class ProfileModel {
     String? role,
     String? email,
     String? phone,
+    String? avatarUrl,
+    bool clearAvatarUrl = false,
     bool? isActive,
   }) {
     return ProfileModel(
@@ -62,6 +68,7 @@ class ProfileModel {
       role: role ?? this.role,
       email: email ?? this.email,
       phone: phone ?? this.phone,
+      avatarUrl: clearAvatarUrl ? null : (avatarUrl ?? this.avatarUrl),
       isActive: isActive ?? this.isActive,
     );
   }

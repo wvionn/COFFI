@@ -174,18 +174,12 @@ class _KasirOrdersTrackingScreenState extends State<KasirOrdersTrackingScreen> {
         if (dbStatus == 'paid') {
           await orderProvider.refreshOrders();
           if (!mounted) return;
-          final refreshed = orderProvider.orders
-              .where((o) => o.id == order.id)
-              .firstOrNull;
-          final stillWaiting = refreshed?.isWaitingValidation ?? false;
           ScaffoldMessenger.of(context)
             ..clearSnackBars()
             ..showSnackBar(
-              SnackBar(
+              const SnackBar(
                 content: Text(
-                  stillWaiting
-                      ? 'Pembayaran sudah tercatat LUNAS. Klik Validasi & Masuk Dapur untuk meneruskan pesanan.'
-                      : 'Pembayaran sudah tercatat LUNAS dan pesanan otomatis masuk antrean Dapur.',
+                  'Pembayaran sudah tercatat LUNAS. Silakan klik Validasi & Proses.',
                 ),
                 backgroundColor: AppColors.matchaGreen,
               ),
@@ -228,21 +222,15 @@ class _KasirOrdersTrackingScreenState extends State<KasirOrdersTrackingScreen> {
             ),
           );
       } else if (result.isPaid) {
-        final refreshed = orderProvider.orders
-            .where((o) => o.id == order.id)
-            .firstOrNull;
-        final stillWaiting = refreshed?.isWaitingValidation ?? false;
         ScaffoldMessenger.of(context)
           ..clearSnackBars()
           ..showSnackBar(
-            SnackBar(
+            const SnackBar(
               content: Text(
-                stillWaiting
-                    ? 'TERVERIFIKASI LUNAS di Midtrans! Klik Validasi & Masuk Dapur.'
-                    : 'TERVERIFIKASI LUNAS di Midtrans! Pesanan otomatis masuk antrean Dapur.',
+                'TERVERIFIKASI LUNAS di Midtrans! Silakan klik Validasi & Proses ke Dapur.',
               ),
               backgroundColor: AppColors.matchaGreen,
-              duration: const Duration(seconds: 4),
+              duration: Duration(seconds: 4),
             ),
           );
       } else if (result.isFailed) {
@@ -321,10 +309,10 @@ class _KasirOrdersTrackingScreenState extends State<KasirOrdersTrackingScreen> {
             Expanded(
               child: Text(
                 isUnpaidDigital
-                    ? 'Validasi Manual Darurat'
+                    ? 'Pembayaran Belum Masuk!'
                     : (isCash
                           ? 'Konfirmasi Terima Tunai'
-                          : 'Validasi Pesanan ${order.displayQueueNumber}'),
+                          : 'Validasi Pembayaran ${order.displayQueueNumber}'),
                 style: GoogleFonts.plusJakartaSans(
                   fontSize: 15.5,
                   fontWeight: FontWeight.w800,
@@ -382,7 +370,7 @@ class _KasirOrdersTrackingScreenState extends State<KasirOrdersTrackingScreen> {
                   border: Border.all(color: const Color(0xFFFECACA)),
                 ),
                 child: Text(
-                  'Webhook Midtrans masih mencatat status PENDING. Cek status Midtrans terlebih dahulu atau pastikan dana benar-benar masuk sebelum validasi manual darurat agar terhindar dari bukti bayar palsu.',
+                  'Midtrans masih mencatat status PENDING. Cek status Midtrans atau pastikan mutasi bank/e-wallet benar-benar masuk sebelum memproses pesanan agar terhindar dari bukti bayar palsu.',
                   style: GoogleFonts.plusJakartaSans(
                     fontSize: 12,
                     height: 1.45,
@@ -393,7 +381,7 @@ class _KasirOrdersTrackingScreenState extends State<KasirOrdersTrackingScreen> {
               )
             else if (isCash)
               Text(
-                'Pastikan uang tunai sebesar ${CurrencyFormatter.format(order.totalAmount)} sudah diterima dari Kak $customerLabel. Setelah dikonfirmasi, pesanan masuk antrean dapur dan invoice LUNAS dikirim ke pelanggan.',
+                'Pastikan uang tunai sebesar ${CurrencyFormatter.format(order.totalAmount)} sudah diterima dari Kak $customerLabel. Setelah divalidasi, pesanan langsung masuk antrean dapur.',
                 style: GoogleFonts.plusJakartaSans(
                   fontSize: 12.5,
                   height: 1.45,
@@ -402,7 +390,7 @@ class _KasirOrdersTrackingScreenState extends State<KasirOrdersTrackingScreen> {
               )
             else
               Text(
-                'Pembayaran digital telah tercatat lunas. Teruskan pesanan ke antrean dapur dan kirim invoice LUNAS jika belum terkirim.',
+                'Pembayaran digital telah tercatat lunas. Validasi sekarang agar pembeli menerima struk resmi dan pesanan langsung masuk antrean dapur.',
                 style: GoogleFonts.plusJakartaSans(
                   fontSize: 12.5,
                   height: 1.45,
@@ -466,80 +454,46 @@ class _KasirOrdersTrackingScreenState extends State<KasirOrdersTrackingScreen> {
       return;
     }
     if (action == 'approve') {
-      final ok = await _handleStatusUpdate(
+      await _handleStatusUpdate(
         orderProvider,
         order,
         OrderStatuses.pending,
-        isCash
-            ? 'Tunai dari Kak $customerLabel diterima! Pesanan masuk antrean dapur.'
-            : 'Pembayaran Kak $customerLabel tervalidasi! Pesanan masuk antrean dapur.',
+        'Pembayaran Kak $customerLabel tervalidasi! Pesanan masuk antrean dapur.',
         AppColors.matchaGreen,
       );
-      if (ok) {
-        orderProvider.markOrderValidatedLocally(order.id);
-        unawaited(_dispatchInvoiceIfNeeded(order));
-      }
+      unawaited(_dispatchInvoiceIfNeeded(order));
     }
   }
 
   Future<void> _dispatchInvoiceIfNeeded(OrderModel order) async {
-    final sb = SupabaseService.instance;
-    final paidAt = order.paidAt ?? DateTime.now();
-
-    if (sb.isConnected) {
-      final payRow = await MidtransPaymentService.instance.fetchPaymentRow(
-        order.id,
-      );
-      final currentPayStatus =
-          payRow?['payment_status']?.toString().toLowerCase() ?? '';
-      if (payRow != null && currentPayStatus != 'paid') {
-        try {
-          await sb.client
-              .from('payments')
-              .update({
-                'payment_status': 'paid',
-                'paid_at': paidAt.toUtc().toIso8601String(),
-              })
-              .eq('order_id', order.id);
-        } catch (e) {
-          debugPrint(
-            'Kasir _dispatchInvoiceIfNeeded payment_status sync (${order.id}): $e',
-          );
-        }
-      }
-      if (payRow?['invoice_emailed_at'] != null) return;
-    }
-
-    var email = (order.customerEmail ?? '').trim();
+    String email = (order.customerEmail ?? '').trim();
     if ((!email.contains('@') || email.toLowerCase().endsWith('@coffi.com')) &&
-        sb.isConnected &&
-        (order.customerId ?? '').trim().isNotEmpty) {
+        order.customerId != null &&
+        order.customerId!.trim().isNotEmpty &&
+        SupabaseService.instance.isConnected) {
       try {
-        final prof = await sb.client
+        final prof = await SupabaseService.instance.client
             .from('profiles')
             .select('email')
-            .eq('id', order.customerId!)
+            .eq('id', order.customerId!.trim())
             .maybeSingle();
-        final profEmail = prof?['email']?.toString().trim() ?? '';
+        final profEmail = (prof?['email']?.toString() ?? '').trim();
         if (profEmail.contains('@') &&
             !profEmail.toLowerCase().endsWith('@coffi.com')) {
           email = profEmail;
         }
-      } catch (e) {
-        debugPrint('Kasir profile email lookup (${order.id}): $e');
-      }
+      } catch (_) {}
     }
 
     if (!email.contains('@') || email.toLowerCase().endsWith('@coffi.com')) {
       return;
     }
-
+    final payRow = await MidtransPaymentService.instance.fetchPaymentRow(
+      order.id,
+    );
+    if (payRow?['invoice_emailed_at'] != null) return;
     await MidtransPaymentService.instance.sendInvoiceEmail(
-      order: order.copyWith(
-        status: OrderStatuses.pending,
-        paymentStatus: 'paid',
-        paidAt: paidAt,
-      ),
+      order: order.copyWith(status: OrderStatuses.pending),
       toEmail: email,
       paymentStatus: 'paid',
     );
@@ -611,12 +565,12 @@ class _KasirOrdersTrackingScreenState extends State<KasirOrdersTrackingScreen> {
         ? 'Pembayaran Terverifikasi Lunas'
         : (isCash
               ? 'Bayar Tunai di Kasir (Belum Diterima)'
-              : 'Menunggu Midtrans (Validasi Manual Darurat)');
+              : 'Belum Terkonfirmasi Bayar (Pending)');
     final String subtitle = isVerifiedPaid
-        ? 'Dana ${order.paymentMethodLabel} sudah tercatat masuk${paidTimeText != null ? ' pukul $paidTimeText WIB' : ''}. Siap diteruskan ke dapur.'
+        ? 'Dana ${order.paymentMethodLabel} sudah tercatat masuk${paidTimeText != null ? ' pukul $paidTimeText WIB' : ''}. Siap divalidasi kasir.'
         : (isCash
-              ? 'Pastikan pelanggan menyerahkan uang tunai ${CurrencyFormatter.format(order.totalAmount)} sebelum konfirmasi agar masuk dapur & invoice LUNAS terkirim.'
-              : 'Webhook Midtrans belum masuk. Cek status Midtrans terlebih dahulu; gunakan Validasi Manual hanya jika dana sudah dipastikan masuk.');
+              ? 'Pastikan pelanggan menyerahkan uang tunai ${CurrencyFormatter.format(order.totalAmount)} sebelum validasi.'
+              : 'Status Midtrans masih pending. Cek status Midtrans sebelum validasi agar tidak meloloskan pembayaran palsu.');
 
     return Container(
       width: double.infinity,
@@ -710,18 +664,18 @@ class _KasirOrdersTrackingScreenState extends State<KasirOrdersTrackingScreen> {
     );
   }
 
-  Future<bool> _handleStatusUpdate(
+  Future<void> _handleStatusUpdate(
     OrderProvider orderProvider,
     OrderModel order,
     String newStatus,
     String successMessage,
     Color snackColor,
   ) async {
-    if (_updatingOrderIds.contains(order.id)) return false;
+    if (_updatingOrderIds.contains(order.id)) return;
     setState(() => _updatingOrderIds.add(order.id));
     try {
       final ok = await orderProvider.updateStatus(order.id, newStatus);
-      if (!mounted) return false;
+      if (!mounted) return;
       if (ok) {
         ScaffoldMessenger.of(context)
           ..clearSnackBars()
@@ -750,7 +704,6 @@ class _KasirOrdersTrackingScreenState extends State<KasirOrdersTrackingScreen> {
             ),
           );
       }
-      return ok;
     } finally {
       if (mounted) {
         setState(() => _updatingOrderIds.remove(order.id));
@@ -761,13 +714,23 @@ class _KasirOrdersTrackingScreenState extends State<KasirOrdersTrackingScreen> {
   @override
   Widget build(BuildContext context) {
     final orderProvider = context.watch<OrderProvider>();
+    // Digital QRIS/VA orders enter Kitchen automatically once paid via Midtrans;
+    // Kasir only tracks active kitchen/ready/delivery orders + unpaid Cash-at-counter orders.
     final allOrders = orderProvider.orders
-        .where((o) => !o.isCancelled && !o.isCompleted)
+        .where(
+          (o) =>
+              !o.isCancelled &&
+              !o.isCompleted &&
+              (!o.isWaitingValidation || o.isCashPayment),
+        )
+        .toList();
+    final cashPendingOrders = allOrders
+        .where((o) => o.isWaitingValidation && o.isCashPayment)
         .toList();
 
     List<OrderModel> displayedOrders;
-    if (_selectedFilter == 'Perlu Validasi') {
-      displayedOrders = allOrders.where((o) => o.isWaitingValidation).toList();
+    if (_selectedFilter == 'Bayar Tunai') {
+      displayedOrders = List<OrderModel>.from(cashPendingOrders);
     } else if (_selectedFilter == 'Sedang Diracik') {
       displayedOrders = allOrders
           .where((o) => o.isProcessing || o.isPending)
@@ -777,16 +740,24 @@ class _KasirOrdersTrackingScreenState extends State<KasirOrdersTrackingScreen> {
           .where((o) => o.isReady || o.isDelivering)
           .toList();
     } else {
-      displayedOrders = allOrders;
+      displayedOrders = List<OrderModel>.from(allOrders);
     }
 
-    final waitingCount = orderProvider.waitingValidationOrders.length;
+    // Sort queue strictly FIFO ascending (#01, #02, #03...) so Kasir queue matches Dapur order
+    displayedOrders.sort((a, b) {
+      final timeCmp = a.createdAt.compareTo(b.createdAt);
+      if (timeCmp != 0) return timeCmp;
+      final qA = a.queueNumber ?? 0;
+      final qB = b.queueNumber ?? 0;
+      if (qA != qB) return qA.compareTo(qB);
+      return a.id.compareTo(b.id);
+    });
 
     return Scaffold(
       backgroundColor: AppColors.softSand,
       appBar: AppBar(
         title: Text(
-          'LIVE STATUS ANTREAN & VALIDASI',
+          'LIVE STATUS ANTREAN',
           style: GoogleFonts.plusJakartaSans(
             fontWeight: FontWeight.w800,
             fontSize: 15,
@@ -822,12 +793,14 @@ class _KasirOrdersTrackingScreenState extends State<KasirOrdersTrackingScreen> {
               child: Row(
                 children: [
                   _buildFilterChip('Semua (${allOrders.length})', 'Semua'),
-                  const SizedBox(width: 8),
-                  _buildFilterChip(
-                    '⚡ Perlu Validasi ($waitingCount)',
-                    'Perlu Validasi',
-                    hasAlert: waitingCount > 0,
-                  ),
+                  if (cashPendingOrders.isNotEmpty) ...[
+                    const SizedBox(width: 8),
+                    _buildFilterChip(
+                      'Bayar Tunai (${cashPendingOrders.length})',
+                      'Bayar Tunai',
+                      hasAlert: true,
+                    ),
+                  ],
                   const SizedBox(width: 8),
                   _buildFilterChip(
                     'Sedang Diracik (${orderProvider.newKitchenOrders.length + orderProvider.inProgressKitchenOrders.length})',

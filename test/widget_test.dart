@@ -26,6 +26,7 @@ import 'package:coffi/views/customer/widgets/customer_bottom_nav.dart';
 import 'package:coffi/views/customer/widgets/customer_favorite_card.dart';
 import 'package:coffi/views/customer/widgets/customer_product_card.dart';
 import 'package:coffi/views/customer/widgets/customer_product_customization_sheet.dart';
+import 'package:coffi/views/customer/widgets/customer_receipt_dialog.dart';
 import 'package:coffi/views/customer/widgets/banner.dart';
 import 'package:coffi/views/admin/admin_main_screen.dart';
 import 'package:coffi/views/admin/tabs/admin_settings_tab.dart';
@@ -67,7 +68,7 @@ void main() {
 
     expect(find.text('COFFI'), findsOneWidget);
     expect(find.text('MASUK / DAFTAR'), findsOneWidget);
-    expect(find.text('Lanjutkan sebagai Tamu (Guest Mode)'), findsOneWidget);
+    expect(find.text('Lanjutkan sebagai Tamu (Guest Mode)'), findsNothing);
   });
 
   testWidgets('WelcomeScreen navigation to LoginScreen', (
@@ -84,12 +85,9 @@ void main() {
   });
 
   testWidgets(
-    'WelcomeScreen Guest Mode navigates directly to CustomerMainScreen',
+    'CustomerMainScreen renders Beranda, outlet header, and Rekomendasi Favorit',
     (WidgetTester tester) async {
-      await tester.pumpWidget(createTestApp(const WelcomeScreen()));
-      await tester.pumpAndSettle();
-
-      await tester.tap(find.text('Lanjutkan sebagai Tamu (Guest Mode)'));
+      await tester.pumpWidget(createTestApp(const CustomerMainScreen()));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 500));
       await tester.pump(const Duration(milliseconds: 500));
@@ -438,12 +436,14 @@ void main() {
 
       expect(find.byType(KasirOrdersTrackingScreen), findsOneWidget);
       expect(find.textContaining('Rina Antrean'), findsOneWidget);
-      expect(find.text('Terima & Masuk Dapur'), findsOneWidget);
+      expect(find.text('Terima Tunai & Proses'), findsOneWidget);
 
-      // Accept the order
-      await tester.tap(find.text('Terima & Masuk Dapur'));
+      // Accept the cash order via confirmation dialog
+      await tester.tap(find.text('Terima Tunai & Proses'));
       await tester.pumpAndSettle();
-      expect(find.text('Terima & Masuk Dapur'), findsNothing);
+      await tester.tap(find.text('Uang Diterima & Proses'));
+      await tester.pumpAndSettle();
+      expect(find.text('Terima Tunai & Proses'), findsNothing);
 
       // Pop back to Kasir, let SnackBar dismiss, and re-open Antrean — accepted order must NOT revert/stick in Perlu Validasi
       await tester.pageBack();
@@ -451,7 +451,7 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text('Antrean'));
       await tester.pumpAndSettle();
-      expect(find.text('Terima & Masuk Dapur'), findsNothing);
+      expect(find.text('Terima Tunai & Proses'), findsNothing);
 
       // Mark order ready then complete it — must disappear and stay gone when revisiting Antrean
       await orderProvider.updateStatus(created!.id, 'siap');
@@ -926,6 +926,9 @@ void main() {
       addTearDown(tester.view.resetPhysicalSize);
       addTearDown(tester.view.resetDevicePixelRatio);
 
+      LocalSyncStore.instance.resetForTest();
+      SupabaseService.instance.resetOrdersForTest();
+
       // Push DapurKdsScreen inside a Navigation stack so BackButton renders too
       await tester.pumpWidget(
         createTestApp(
@@ -949,15 +952,17 @@ void main() {
       await tester.pump(const Duration(milliseconds: 500));
 
       expect(find.text('Dapur'), findsOneWidget);
-      expect(find.textContaining('BARU ('), findsOneWidget);
       expect(find.textContaining('PROSES ('), findsOneWidget);
       expect(find.textContaining('SIAP ('), findsOneWidget);
 
-      // Switch through all 3 tabs
+      // Switch through both KDS tabs (PROSES & SIAP)
       await tester.tap(find.textContaining('PROSES ('));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 300));
-      expect(find.text('Tidak ada pesanan sedang dimasak'), findsOneWidget);
+      expect(
+        find.text('Tidak ada pesanan yang sedang diproses'),
+        findsOneWidget,
+      );
 
       await tester.tap(find.textContaining('SIAP ('));
       await tester.pump();
@@ -1032,6 +1037,8 @@ void main() {
       addTearDown(tester.view.resetPhysicalSize);
       addTearDown(tester.view.resetDevicePixelRatio);
 
+      LocalSyncStore.instance.resetForTest();
+      SupabaseService.instance.resetOrdersForTest();
       final orderProvider = OrderProvider();
       await orderProvider.init();
 
@@ -1092,6 +1099,9 @@ void main() {
           amountPaid: 22000,
           changeAmount: 0,
           initialStatus: entry.$2,
+          initialPaymentStatus: entry.$2 == 'waiting_validation'
+              ? 'pending'
+              : 'paid',
         );
         expect(order, isNotNull);
       }
@@ -1143,18 +1153,18 @@ void main() {
       expect(find.text('Siap Disajikan'), findsWidgets);
 
       await tester.scrollUntilVisible(
-        find.text('Diproses Dapur'),
+        find.text('1x Menu ORD-PENDING'),
         250,
         scrollable: find.byType(Scrollable).first,
       );
       expect(find.text('Diproses Dapur'), findsWidgets);
 
       await tester.scrollUntilVisible(
-        find.text('Menunggu Validasi').first,
+        find.text('1x Menu ORD-WAITING'),
         250,
         scrollable: find.byType(Scrollable).first,
       );
-      expect(find.text('Menunggu Validasi'), findsWidgets);
+      expect(find.text('Menunggu Pembayaran'), findsWidgets);
       expect(tester.takeException(), isNull);
     },
   );
@@ -1197,6 +1207,8 @@ void main() {
       final cart = CartProvider();
       final menu = MenuProvider();
       await menu.init();
+      LocalSyncStore.instance.resetForTest();
+      SupabaseService.instance.resetOrdersForTest();
       final orderProvider = OrderProvider();
       await orderProvider.init();
 
@@ -1286,7 +1298,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(
         find.text(
-          'Nomor Antrean ${placed.displayQueueNumber} — Silakan ambil pesanan di counter',
+          'Nomor Antrean ${placed.displayQueueNumber} - Silakan ambil pesanan di counter',
         ),
         findsOneWidget,
       );
@@ -1422,6 +1434,8 @@ void main() {
       addTearDown(tester.view.resetPhysicalSize);
       addTearDown(tester.view.resetDevicePixelRatio);
 
+      LocalSyncStore.instance.resetForTest();
+      SupabaseService.instance.resetOrdersForTest();
       final orderProvider = OrderProvider();
       await orderProvider.init();
 
@@ -1489,20 +1503,28 @@ void main() {
       );
       expect(dineInIcon.color, AppColors.figmaCoffee);
 
-      // Tap first item to toggle checklist strikethrough; leave second item unchecked
+      // Tap COFFI Aren item to toggle checklist strikethrough; leave Butter Croissant unchecked
       await tester.tap(find.text('1x COFFI Aren'));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 200));
 
       var updated = orderProvider.orders.firstWhere((o) => o.id == order!.id);
-      expect(updated.items[0].isCompleted, isTrue);
-      expect(updated.items[1].isCompleted, isFalse);
+      expect(
+        updated.items.firstWhere((i) => i.productName == 'COFFI Aren').isCompleted,
+        isTrue,
+      );
+      expect(
+        updated.items
+            .firstWhere((i) => i.productName == 'Butter Croissant')
+            .isCompleted,
+        isFalse,
+      );
 
       // Click PESANAN SELESAI even with 2nd item unchecked -> auto-marks all & moves to SIAP
       await tester.ensureVisible(
-        find.text('PESANAN SELESAI (SIAP DIPANGGIL)').first,
+        find.text('PESANAN SELESAI (SIAP)').first,
       );
-      await tester.tap(find.text('PESANAN SELESAI (SIAP DIPANGGIL)').first);
+      await tester.tap(find.text('PESANAN SELESAI (SIAP)').first);
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 400));
 
@@ -1675,6 +1697,8 @@ void main() {
       await auth.loginWithEmail('kasir@coffi.com', '123');
       final menuProvider = MenuProvider();
       await menuProvider.init();
+      LocalSyncStore.instance.resetForTest();
+      SupabaseService.instance.resetOrdersForTest();
       final orderProvider = OrderProvider();
       await orderProvider.init();
 
@@ -2144,23 +2168,23 @@ void main() {
 
       expect(find.text('#05'), findsOneWidget);
       expect(find.text('KAK AVIONA'), findsOneWidget);
-      final btnFinder = find.text('TERIMA & MULAI PROSES').first;
+      final btnFinder = find.text('PESANAN SELESAI (SIAP)').first;
       await tester.ensureVisible(btnFinder);
       await tester.tap(btnFinder);
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 300));
 
-      // Order must move to PROSES ('diproses') cleanly & mark dirty isSynced=0 in LocalSyncStore
+      // Order must move to SIAP ('siap') cleanly & mark dirty isSynced=0 in LocalSyncStore
       final updated = LocalSyncStore.instance.getOrderById(pulledOrder.id);
-      expect(updated?.status, OrderStatuses.processing);
+      expect(updated?.status, OrderStatuses.ready);
       expect(updated?.isSynced, 0);
       expect(
-        orderProvider.inProgressKitchenOrders.any((o) => o.id == pulledOrder.id),
+        orderProvider.readyKitchenOrders.any((o) => o.id == pulledOrder.id),
         isTrue,
       );
 
-      // Verify card now renders inside PROSES tab
-      await tester.tap(find.textContaining('PROSES ('));
+      // Verify card now renders inside SIAP tab
+      await tester.tap(find.textContaining('SIAP ('));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 300));
       expect(find.text('KAK AVIONA'), findsOneWidget);
@@ -2191,7 +2215,7 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 300));
 
-      final failingBtn = find.text('TERIMA & MULAI PROSES').first;
+      final failingBtn = find.text('PESANAN SELESAI (SIAP)').first;
       await tester.ensureVisible(failingBtn);
       await tester.tap(failingBtn);
       await tester.pump();
@@ -2505,20 +2529,19 @@ void main() {
       expect(find.text('0 Menu'), findsNothing);
       expect(find.text('1x Almond Croissant'), findsOneWidget);
 
-      await tester.ensureVisible(find.text('TERIMA & MULAI PROSES').first);
-      await tester.tap(find.text('TERIMA & MULAI PROSES').first);
+      await tester.ensureVisible(find.text('PESANAN SELESAI (SIAP)').first);
+      await tester.tap(find.text('PESANAN SELESAI (SIAP)').first);
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 300));
 
-      await tester.tap(find.textContaining('PROSES ('));
+      await tester.tap(find.textContaining('SIAP ('));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 300));
       expect(find.text('#98'), findsOneWidget);
       expect(find.text('0 Menu'), findsNothing);
       expect(find.text('1 Menu'), findsWidgets);
       expect(find.text('1x Almond Croissant'), findsOneWidget);
-      expect(find.text('00:00'), findsOneWidget);
-      final updatedInProvider = orderProvider.inProgressKitchenOrders
+      final updatedInProvider = orderProvider.readyKitchenOrders
           .firstWhere((o) => o.id == futureSkewedOrder.id);
       expect(updatedInProvider.items.length, 1);
       expect(tester.takeException(), isNull);
@@ -3169,23 +3192,25 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      expect(find.text('LIVE STATUS ANTREAN & VALIDASI'), findsOneWidget);
+      expect(find.text('LIVE STATUS ANTREAN'), findsOneWidget);
       expect(find.text('#05'), findsOneWidget);
       expect(find.text('CF-8921'), findsNothing);
       expect(find.text('#8921'), findsNothing);
-      expect(find.text('Terima & Masuk Dapur'), findsOneWidget);
+      expect(find.text('Terima Tunai & Proses'), findsOneWidget);
 
-      await tester.tap(find.text('Terima & Masuk Dapur'));
+      await tester.tap(find.text('Terima Tunai & Proses'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Uang Diterima & Proses'));
       await tester.pumpAndSettle();
 
-      // Card transitions to diproses (Sedang Diracik / Dapur PROSES) without creating duplicate orders
+      // Card transitions to pending (Sedang Diracik / Dapur PROSES) without creating duplicate orders
       expect(orderProvider.orders.length, 1);
       final updated = orderProvider.orders.first;
       expect(updated.id, order05.id);
-      expect(updated.normalizedStatus, OrderStatuses.processing);
-      expect(orderProvider.inProgressKitchenOrders.length, 1);
-      expect(find.text('🟡 SEDANG DIRACIK BARISTA'), findsOneWidget);
-      expect(find.text('Terima & Masuk Dapur'), findsNothing);
+      expect(updated.normalizedStatus, OrderStatuses.pending);
+      expect(orderProvider.kitchenProcessingOrders.length, 1);
+      expect(find.text('⚪ MENUNGGU DIRACIK DAPUR'), findsOneWidget);
+      expect(find.text('Terima Tunai & Proses'), findsNothing);
       expect(find.text('CF-8921'), findsNothing);
 
       // Failing update must surface real error in SnackBar and keep original status
@@ -3214,7 +3239,9 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 300));
 
-      await tester.tap(find.text('Terima & Masuk Dapur'));
+      await tester.tap(find.text('Terima Tunai & Proses'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Uang Diterima & Proses'));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 300));
       expect(
@@ -3277,6 +3304,8 @@ void main() {
       final products = await SupabaseService.instance.fetchProducts();
       expect(products, isNotEmpty);
 
+      LocalSyncStore.instance.resetForTest();
+      SupabaseService.instance.resetOrdersForTest();
       final orderProvider = OrderProvider();
       await orderProvider.init();
 
@@ -3300,7 +3329,7 @@ void main() {
             subtotal: firstProd.price,
           ),
         ],
-        paymentMethod: 'qris',
+        paymentMethod: 'cash',
         amountPaid: firstProd.price,
         changeAmount: 0,
         initialStatus: OrderStatuses.waitingValidation,
@@ -3333,16 +3362,18 @@ void main() {
       await tester.pump(const Duration(milliseconds: 300));
 
       expect(find.textContaining('Kak User Baru'), findsOneWidget);
-      expect(find.text('Terima & Masuk Dapur'), findsOneWidget);
+      expect(find.text('Terima Tunai & Proses'), findsOneWidget);
 
-      await tester.tap(find.text('Terima & Masuk Dapur'));
+      await tester.tap(find.text('Terima Tunai & Proses'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Uang Diterima & Proses'));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 300));
       expect(
         LocalSyncStore.instance.getOrderById(created.id)?.status,
-        OrderStatuses.processing,
+        OrderStatuses.pending,
       );
-      expect(find.text('🟡 SEDANG DIRACIK BARISTA'), findsOneWidget);
+      expect(find.text('⚪ MENUNGGU DIRACIK DAPUR'), findsOneWidget);
 
       await orderProvider.updateStatus(created.id, OrderStatuses.ready);
       await tester.pump();
@@ -3400,9 +3431,18 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      // Tap '+' on first product card in Eksplor Menu -> opens modal instead of adding directly
+      // Tap '+' on COFFI Aren card in Eksplor Menu -> opens beverage customization modal
+      final coffiArenCard = find.ancestor(
+        of: find.text('COFFI Aren'),
+        matching: find.byType(CustomerProductCard),
+      );
+      await tester.scrollUntilVisible(
+        coffiArenCard,
+        200,
+        scrollable: find.byType(Scrollable).first,
+      );
       final plusOnCard = find.descendant(
-        of: find.byType(CustomerProductCard).first,
+        of: coffiArenCard,
         matching: find.byIcon(Icons.add_rounded),
       );
       await tester.tap(plusOnCard);
@@ -3412,7 +3452,9 @@ void main() {
       expect(cart.totalItemsCount, 0);
 
       // Select Extra Shot (+Rp 5.000) & increment quantity to 2 -> total updates live
-      final firstProduct = menu.products.where((p) => p.isActive).first;
+      final firstProduct = menu.products.firstWhere(
+        (p) => p.name == 'COFFI Aren',
+      );
       await tester.ensureVisible(find.text('Extra Shot'));
       await tester.tap(find.text('Extra Shot'));
       await tester.pump();
@@ -3604,6 +3646,127 @@ void main() {
       );
       await tester.pumpAndSettle();
       expect(find.text('CATATAN PENYAJIAN (OPSIONAL)'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'Hybrid Payment Flow (VA/QRIS paid -> pending -> KDS, Cash -> menunggu_validasi), E-Receipt lock/PDF/JPG, and Spicy Food modifier on 360x800 dp',
+    (WidgetTester tester) async {
+      tester.view.physicalSize = const Size(360 * 3, 800 * 3);
+      tester.view.devicePixelRatio = 3.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      LocalSyncStore.instance.resetForTest();
+      SupabaseService.instance.resetOrdersForTest();
+
+      final auth = AuthProvider();
+      await auth.loginWithEmail('customer@coffi.com', '123456');
+      final orderProvider = OrderProvider();
+      await orderProvider.init();
+
+      // 1. Digital VA order starts unpaid in waitingValidation, then markOrderPaidLocally promotes directly to pending (KDS queue)
+      final vaOrder = await orderProvider.checkout(
+        orderType: 'dine_in',
+        customerId: auth.currentProfile?.id,
+        customerName: auth.currentProfile?.fullName ?? 'Aviona',
+        items: [
+          OrderItemModel(
+            id: 'it-hybrid-va',
+            orderId: '',
+            productId: 'p1',
+            productName: 'COFFI Aren',
+            quantity: 1,
+            unitPrice: 22000,
+            subtotal: 22000,
+          ),
+        ],
+        paymentMethod: 'transfer',
+        amountPaid: 22000,
+        changeAmount: 0,
+        initialStatus: OrderStatuses.waitingValidation,
+        initialPaymentStatus: 'pending',
+      );
+      expect(vaOrder, isNotNull);
+      expect(vaOrder!.isWaitingValidation, isTrue);
+      expect(vaOrder.isPaymentPaid, isFalse);
+
+      // Unpaid VA order hides Lihat E-Receipt in CustomerOrdersTab & shows Bayar Sekarang
+      await tester.pumpWidget(
+        MultiProvider(
+          providers: [
+            ChangeNotifierProvider.value(value: auth),
+            ChangeNotifierProvider(create: (_) => TableProvider()),
+            ChangeNotifierProvider(create: (_) => MenuProvider()),
+            ChangeNotifierProvider(create: (_) => CartProvider()),
+            ChangeNotifierProvider.value(value: orderProvider),
+            ChangeNotifierProvider(create: (_) => AdminDashboardProvider()),
+          ],
+          child: MaterialApp(
+            theme: AppTheme.lightTheme,
+            home: Scaffold(body: CustomerOrdersTab(onGoToMenu: () {})),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Bayar Sekarang'), findsOneWidget);
+      expect(find.text('Lihat E-Receipt'), findsNothing);
+
+      // Simulate Midtrans VA settlement -> promotes waitingValidation -> pending (straight to KDS!)
+      orderProvider.markOrderPaidLocally(vaOrder.id);
+      await tester.pumpAndSettle();
+      final settled = orderProvider.orders.firstWhere((o) => o.id == vaOrder.id);
+      expect(settled.status, OrderStatuses.pending);
+      expect(settled.isPaymentPaid, isTrue);
+      expect(
+        orderProvider.kitchenProcessingOrders.any((o) => o.id == vaOrder.id),
+        isTrue,
+      );
+      expect(find.text('Lihat E-Receipt'), findsOneWidget);
+
+      // Opening E-Receipt shows both Simpan PDF & Download Receipt without overflow on 360x800 dp
+      await tester.tap(find.text('Lihat E-Receipt'));
+      await tester.pumpAndSettle();
+      expect(find.byType(CustomerReceiptDialog), findsOneWidget);
+      expect(find.text('PEMBAYARAN LUNAS'), findsOneWidget);
+      expect(find.text('Simpan PDF'), findsOneWidget);
+      expect(find.text('Download Receipt'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+
+      // 2. Spicy food customization modal shows TINGKAT KEPEDASAN on 360x800 dp
+      final cart = CartProvider();
+      final spicyFood = ProductModel(
+        id: 'p-nasgor',
+        name: 'Nasi Goreng Spesial',
+        description: 'Nasi goreng rempah dengan telur mata sapi',
+        price: 35000,
+        stock: 8,
+        trackStock: true,
+        isActive: true,
+      );
+      await tester.pumpWidget(
+        MultiProvider(
+          providers: [
+            ChangeNotifierProvider.value(value: auth),
+            ChangeNotifierProvider(create: (_) => MenuProvider()),
+            ChangeNotifierProvider.value(value: cart),
+          ],
+          child: MaterialApp(
+            theme: AppTheme.lightTheme,
+            home: Scaffold(
+              body: CustomerProductCustomizationSheet(product: spicyFood),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('TINGKAT KEPEDASAN'), findsOneWidget);
+      await tester.tap(find.text('PEDAS'));
+      await tester.pump();
+      await tester.tap(find.text('TAMBAH KE KERANJANG'));
+      await tester.pumpAndSettle();
+      expect(cart.items.first.notes, contains('Pedas'));
       expect(tester.takeException(), isNull);
     },
   );

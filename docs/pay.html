@@ -1079,20 +1079,16 @@
       currentOrder = data;
       const outlet = data.outlet_name || 'COFFI Bekasi';
       const wallet = data.wallet_name || selectedWallet || 'GoPay';
-      const isValidated = data.is_validated === true;
+      stopValidationPoll();
       document.getElementById('outletName').textContent = outlet;
       document.getElementById('successOutletSub').textContent = outlet;
       document.getElementById('successAmount').textContent = formatRupiah(data.total_amount);
       document.getElementById('successWalletBadge').textContent = 'QRIS • ' + wallet;
-      document.getElementById('successHeroLabel').textContent = isValidated
-        ? 'TERVALIDASI KASIR & DIPROSES'
-        : 'PEMBAYARAN DITERIMA • MENUNGGU VALIDASI KASIR';
-      document.getElementById('successStatusPill').textContent = isValidated
-        ? 'TERVALIDASI'
-        : 'MENUNGGU KASIR';
+      document.getElementById('successHeroLabel').textContent = 'PEMBAYARAN BERHASIL';
+      document.getElementById('successStatusPill').textContent = 'LUNAS';
       const queueChip = document.getElementById('successQueueChip');
-      queueChip.textContent = isValidated ? '✓ DIPROSES' : '⏳ VALIDASI KASIR';
-      queueChip.className = isValidated ? 'status-chip paid' : 'status-chip pending';
+      queueChip.textContent = '✓ LUNAS';
+      queueChip.className = 'status-chip paid';
       document.getElementById('successQueue').textContent = data.queue_number || '#01';
       document.getElementById('successInvoice').textContent = data.invoice_number || '-';
       document.getElementById('successDate').textContent = formatDateWib(data.paid_at || data.created_at);
@@ -1110,22 +1106,15 @@
       const email = (data.customer_email || '').trim();
       const emailTextEl = document.getElementById('successEmailText');
       const footerTextEl = document.getElementById('successFooterText');
-      if (!isValidated) {
-        emailTextEl.textContent = 'Pembayaran sudah tercatat masuk. Kasir sedang memverifikasi pembayaran sebelum pesanan diteruskan ke dapur.';
-        footerTextEl.textContent = 'Halaman ini memperbarui status otomatis begitu kasir menyetujui pembayaran kamu.';
-        startValidationPoll();
+      if ((data.email_sent || data.invoice_emailed) && email && !email.toLowerCase().endsWith('@coffi.com')) {
+        emailTextEl.textContent = 'Pembayaran lunas & receipt digital otomatis dikirim ke ' + email;
       } else {
-        stopValidationPoll();
-        if ((data.email_sent || data.invoice_emailed) && email && !email.toLowerCase().endsWith('@coffi.com')) {
-          emailTextEl.textContent = 'Pesanan tervalidasi kasir & invoice digital dikirim ke ' + email;
-        } else {
-          emailTextEl.textContent = 'Pembayaran tervalidasi kasir & pesanan sedang diproses di dapur.';
-        }
-        footerTextEl.textContent = 'Pesanan kamu sudah divalidasi kasir dan masuk ke dapur. Kamu bisa menyimpan struk atau menutup halaman ini.';
+        emailTextEl.textContent = 'Pembayaran terverifikasi lunas & pesanan langsung diproses di dapur.';
       }
+      footerTextEl.textContent = 'Pesanan kamu otomatis langsung masuk ke dapur. Kamu bisa menyimpan struk atau menutup halaman ini.';
 
       renderItems('successItems', data.items);
-      showSection(isValidated ? 'success' : 'waiting');
+      showSection('success');
       window.scrollTo({ top: 0, behavior: 'smooth' });
     }
 
