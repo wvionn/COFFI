@@ -130,7 +130,7 @@ packages:
     source: hosted
     version: "3.0.7"
   cupertino_icons:
-    dependency: "direct overridden"
+    dependency: "direct main"
     description:
       name: cupertino_icons
       sha256: "41e005c33bd814be4d3096aff55b1908d419fde52ca656c8c47719ec745873cd"
@@ -186,7 +186,7 @@ packages:
     source: hosted
     version: "1.1.1"
   fl_chart:
-    dependency: "direct overridden"
+    dependency: "direct main"
     description:
       name: fl_chart
       sha256: b938f77d042cbcd822936a7a359a7235bad8bd72070de1f827efc2cc297ac888
@@ -199,7 +199,7 @@ packages:
     source: sdk
     version: "0.0.0"
   flutter_dotenv:
-    dependency: "direct overridden"
+    dependency: "direct main"
     description:
       name: flutter_dotenv
       sha256: d41da11fb497314fbf89811ec30af02d1d898b47980a129f0a8c0a1720460ba2
@@ -233,7 +233,7 @@ packages:
     source: hosted
     version: "2.7.1"
   google_fonts:
-    dependency: "direct overridden"
+    dependency: "direct main"
     description:
       name: google_fonts
       sha256: e3cb3ee6b47fd2472c23de6da5744796a4da195137759ddb3fbcc9467b7b3c7d
@@ -289,7 +289,7 @@ packages:
     source: hosted
     version: "4.10.2"
   intl:
-    dependency: "direct overridden"
+    dependency: "direct main"
     description:
       name: intl
       sha256: "1ca20c894b1717686a2319b8548763d812bc0aabdac580420a44c5178c57a867"
@@ -401,7 +401,7 @@ packages:
     source: hosted
     version: "2.1.0"
   mobile_scanner:
-    dependency: "direct overridden"
+    dependency: "direct main"
     description:
       name: mobile_scanner
       sha256: "175c62fc813c2bd762757359a2088f8cbdb72020cf85d4cd27fc4d3fe59be058"
@@ -505,7 +505,7 @@ packages:
     source: hosted
     version: "2.3.0"
   pdf:
-    dependency: "direct overridden"
+    dependency: "direct main"
     description:
       name: pdf
       sha256: e47a275b267873d5944ad5f5ff0dcc7ac2e36c02b3046a0ffac9b72fd362c44b
@@ -569,7 +569,7 @@ packages:
     source: hosted
     version: "2.9.1"
   printing:
-    dependency: "direct overridden"
+    dependency: "direct main"
     description:
       name: printing
       sha256: "689170c9ddb1bda85826466ba80378aa8993486d3c959a71cd7d2d80cb606692"
@@ -577,7 +577,7 @@ packages:
     source: hosted
     version: "5.14.3"
   provider:
-    dependency: "direct overridden"
+    dependency: "direct main"
     description:
       name: provider
       sha256: "4e82183fa20e5ca25703ead7e05de9e4cceed1fbd1eadc1ac3cb6f565a09f272"
@@ -601,7 +601,7 @@ packages:
     source: hosted
     version: "3.0.3"
   qr_flutter:
-    dependency: "direct overridden"
+    dependency: "direct main"
     description:
       name: qr_flutter
       sha256: "5095f0fc6e3f71d08adef8feccc8cea4f12eec18a2e31c2e8d82cb6019f4b097"
@@ -625,7 +625,7 @@ packages:
     source: hosted
     version: "0.6.0"
   shared_preferences:
-    dependency: "direct overridden"
+    dependency: "direct main"
     description:
       name: shared_preferences
       sha256: c3025c5534b01739267eb7d76959bbc25a6d10f6988e1c2a3036940133dd10bf
@@ -742,7 +742,7 @@ packages:
     source: hosted
     version: "0.1.2"
   supabase_flutter:
-    dependency: "direct overridden"
+    dependency: "direct main"
     description:
       name: supabase_flutter
       sha256: "9698f61e83907b939fd6ee6bbf833d8456541e29cb38e9c08e52ebf88fa9faf4"
@@ -838,7 +838,7 @@ packages:
     source: hosted
     version: "3.1.6"
   uuid:
-    dependency: "direct overridden"
+    dependency: "direct main"
     description:
       name: uuid
       sha256: "9b129329f58692f6e6578329498a8fe9fbe98f090beb764ffbb8ee2eadd01dcd"
