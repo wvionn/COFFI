@@ -6,6 +6,7 @@ import '../../core/constants/app_colors.dart';
 import '../../providers/auth_provider.dart';
 import '../../providers/order_provider.dart';
 import '../customer/customer_main_screen.dart';
+import 'auth_flow_helper.dart';
 import 'login_screen.dart';
 import 'widgets/auth_text_field.dart';
 import 'widgets/social_auth_button.dart';
@@ -328,16 +329,9 @@ class _RegisterScreenState extends State<RegisterScreen> {
 
                         // Social Auth Button: Google (Centered, OTP Removed)
                         SocialAuthRow(
-                          onGoogleTap: () {
-                            ScaffoldMessenger.of(context).showSnackBar(
-                              const SnackBar(
-                                content: Text(
-                                  'Pendaftaran via Google belum diaktifkan.',
-                                ),
-                                backgroundColor: AppColors.roastedCoffee,
-                              ),
-                            );
-                          },
+                          isLoading: auth.isLoading,
+                          onGoogleTap: () =>
+                              signInWithGoogleAndNavigate(context),
                         ),
 
                         const SizedBox(height: 22),

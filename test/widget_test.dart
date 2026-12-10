@@ -4,12 +4,14 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
 import 'package:coffi/core/constants/app_colors.dart';
 import 'package:coffi/core/constants/order_status.dart';
+import 'package:coffi/core/constants/supabase_config.dart';
 import 'package:coffi/core/theme/app_theme.dart';
 import 'package:coffi/main.dart';
 import 'package:coffi/models/order_item_model.dart';
 import 'package:coffi/models/order_model.dart';
 import 'package:coffi/models/payment_model.dart';
 import 'package:coffi/models/product_model.dart';
+import 'package:coffi/models/profile_model.dart';
 import 'package:coffi/models/shift_model.dart';
 import 'package:coffi/models/stock_movement_model.dart';
 import 'package:coffi/providers/admin_dashboard_provider.dart';
@@ -31,6 +33,7 @@ import 'package:coffi/views/customer/widgets/banner.dart';
 import 'package:coffi/views/admin/admin_main_screen.dart';
 import 'package:coffi/views/admin/tabs/admin_settings_tab.dart';
 import 'package:coffi/views/admin/widgets/pending_sync_banner.dart';
+import 'package:coffi/views/auth/auth_flow_helper.dart';
 import 'package:coffi/views/auth/login_screen.dart';
 import 'package:coffi/views/auth/register_screen.dart';
 import 'package:coffi/views/auth/welcome_screen.dart';
@@ -1510,7 +1513,9 @@ void main() {
 
       var updated = orderProvider.orders.firstWhere((o) => o.id == order!.id);
       expect(
-        updated.items.firstWhere((i) => i.productName == 'COFFI Aren').isCompleted,
+        updated.items
+            .firstWhere((i) => i.productName == 'COFFI Aren')
+            .isCompleted,
         isTrue,
       );
       expect(
@@ -1521,9 +1526,7 @@ void main() {
       );
 
       // Click PESANAN SELESAI even with 2nd item unchecked -> auto-marks all & moves to SIAP
-      await tester.ensureVisible(
-        find.text('PESANAN SELESAI (SIAP)').first,
-      );
+      await tester.ensureVisible(find.text('PESANAN SELESAI (SIAP)').first);
       await tester.tap(find.text('PESANAN SELESAI (SIAP)').first);
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 400));
@@ -2479,10 +2482,7 @@ void main() {
       expect(futureSkewedOrder.elapsedTimeString, '00:00');
 
       // 3. Partial remote pull/Realtime update with empty items must NEVER wipe cached items (no '0 Menu')
-      await LocalSyncStore.instance.upsertOrder(
-        futureSkewedOrder,
-        isSynced: 1,
-      );
+      await LocalSyncStore.instance.upsertOrder(futureSkewedOrder, isSynced: 1);
       final merged = await LocalSyncStore.instance.mergeRemoteOrders([
         futureSkewedOrder.copyWith(
           status: OrderStatuses.processing,
@@ -2541,8 +2541,9 @@ void main() {
       expect(find.text('0 Menu'), findsNothing);
       expect(find.text('1 Menu'), findsWidgets);
       expect(find.text('1x Almond Croissant'), findsOneWidget);
-      final updatedInProvider = orderProvider.readyKitchenOrders
-          .firstWhere((o) => o.id == futureSkewedOrder.id);
+      final updatedInProvider = orderProvider.readyKitchenOrders.firstWhere(
+        (o) => o.id == futureSkewedOrder.id,
+      );
       expect(updatedInProvider.items.length, 1);
       expect(tester.takeException(), isNull);
     },
@@ -2673,7 +2674,10 @@ void main() {
       expect(unsyncedProd?.isSynced, 0);
       expect(
         LocalSyncStore.instance.getUnsyncedStockMovements().any(
-          (m) => m.productId == friesBefore.id && m.quantity == 5 && m.isSynced == 0,
+          (m) =>
+              m.productId == friesBefore.id &&
+              m.quantity == 5 &&
+              m.isSynced == 0,
         ),
         isTrue,
       );
@@ -2686,8 +2690,8 @@ void main() {
       expect(preservedFries.stock, expectedAfter);
       expect(preservedFries.isSynced, 0);
 
-      final mergedMovements =
-          await LocalSyncStore.instance.mergeRemoteStockMovements(const []);
+      final mergedMovements = await LocalSyncStore.instance
+          .mergeRemoteStockMovements(const []);
       expect(
         mergedMovements.any(
           (m) =>
@@ -2730,10 +2734,7 @@ void main() {
       // 1. Queued state (is_synced = 0, idle)
       await tester.pumpWidget(
         wrap(
-          const SyncStatusSnapshot(
-            pendingStockMovements: 6,
-            isSyncing: false,
-          ),
+          const SyncStatusSnapshot(pendingStockMovements: 6, isSyncing: false),
         ),
       );
       expect(
@@ -2745,10 +2746,7 @@ void main() {
       // 2. Active push state
       await tester.pumpWidget(
         wrap(
-          const SyncStatusSnapshot(
-            pendingStockMovements: 6,
-            isSyncing: true,
-          ),
+          const SyncStatusSnapshot(pendingStockMovements: 6, isSyncing: true),
         ),
       );
       expect(find.text('Syncing...'), findsOneWidget);
@@ -2764,10 +2762,7 @@ void main() {
         ),
       );
       expect(find.text('Coba Lagi'), findsOneWidget);
-      expect(
-        find.textContaining('Ditolak RLS [42501]'),
-        findsOneWidget,
-      );
+      expect(find.textContaining('Ditolak RLS [42501]'), findsOneWidget);
       await tester.tap(find.text('Coba Lagi'));
       await tester.pump();
       expect(retried, isTrue);
@@ -2889,7 +2884,10 @@ void main() {
         ],
       );
 
-      await LocalSyncStore.instance.upsertOrder(deletedSyncedOrder, isSynced: 1);
+      await LocalSyncStore.instance.upsertOrder(
+        deletedSyncedOrder,
+        isSynced: 1,
+      );
       await LocalSyncStore.instance.upsertPayment(
         PaymentModel(
           id: 'pay-del-1',
@@ -2972,7 +2970,10 @@ void main() {
 
       // Local storage & child tables cleaned up for deleted order; offline order intact
       expect(LocalSyncStore.instance.getOrderById(deletedOrderId), isNull);
-      expect(LocalSyncStore.instance.getPaymentForOrder(deletedOrderId), isNull);
+      expect(
+        LocalSyncStore.instance.getPaymentForOrder(deletedOrderId),
+        isNull,
+      );
       expect(
         LocalSyncStore.instance.isOrderOwnedBy(
           deletedOrderId,
@@ -3716,7 +3717,9 @@ void main() {
       // Simulate Midtrans VA settlement -> promotes waitingValidation -> pending (straight to KDS!)
       orderProvider.markOrderPaidLocally(vaOrder.id);
       await tester.pumpAndSettle();
-      final settled = orderProvider.orders.firstWhere((o) => o.id == vaOrder.id);
+      final settled = orderProvider.orders.firstWhere(
+        (o) => o.id == vaOrder.id,
+      );
       expect(settled.status, OrderStatuses.pending);
       expect(settled.isPaymentPaid, isTrue);
       expect(
@@ -3770,6 +3773,169 @@ void main() {
       expect(tester.takeException(), isNull);
     },
   );
+
+  test('SupabaseConfig.isGoogleConfigured validates GOOGLE_WEB_CLIENT_ID', () {
+    final prev = SupabaseConfig.googleWebClientId;
+    addTearDown(() => SupabaseConfig.googleWebClientId = prev);
+
+    SupabaseConfig.googleWebClientId = '';
+    expect(SupabaseConfig.isGoogleConfigured(), isFalse);
+
+    SupabaseConfig.googleWebClientId =
+        'your-web-client-id.apps.googleusercontent.com';
+    expect(SupabaseConfig.isGoogleConfigured(), isFalse);
+
+    SupabaseConfig.googleWebClientId =
+        '978503431452-example.apps.googleusercontent.com';
+    expect(SupabaseConfig.isGoogleConfigured(), isTrue);
+  });
+
+  test('screenForProfile maps roles to their corresponding main screens', () {
+    expect(
+      screenForProfile(ProfileModel(id: '1', fullName: 'U', role: 'user')),
+      isA<CustomerMainScreen>(),
+    );
+    expect(
+      screenForProfile(ProfileModel(id: '2', fullName: 'A', role: 'admin')),
+      isA<AdminMainScreen>(),
+    );
+    expect(
+      screenForProfile(ProfileModel(id: '3', fullName: 'D', role: 'dapur')),
+      isA<DapurKdsScreen>(),
+    );
+    expect(
+      screenForProfile(ProfileModel(id: '4', fullName: 'K', role: 'kasir')),
+      isA<KasirMainScreen>(),
+    );
+  });
+
+  testWidgets(
+    'LoginScreen and RegisterScreen Google button triggers loginWithGoogle and routes user',
+    (WidgetTester tester) async {
+      tester.view.physicalSize = const Size(390 * 3, 844 * 3);
+      tester.view.devicePixelRatio = 3.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      // 1. Cancelled sign-in: no error SnackBar
+      final cancelledAuth = _MockGoogleAuthProvider(result: false);
+      await tester.pumpWidget(
+        MultiProvider(
+          providers: [
+            ChangeNotifierProvider<AuthProvider>.value(value: cancelledAuth),
+            ChangeNotifierProvider(create: (_) => TableProvider()),
+            ChangeNotifierProvider(create: (_) => MenuProvider()),
+            ChangeNotifierProvider(create: (_) => CartProvider()),
+            ChangeNotifierProvider(create: (_) => OrderProvider()),
+            ChangeNotifierProvider(create: (_) => AdminDashboardProvider()),
+          ],
+          child: MaterialApp(
+            theme: AppTheme.lightTheme,
+            home: const LoginScreen(),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(find.text('Google'));
+      await tester.tap(find.text('Google'));
+      await tester.pumpAndSettle();
+      expect(cancelledAuth.googleTapCount, 1);
+      expect(find.byType(SnackBar), findsNothing);
+
+      // 2. Failed sign-in: shows error SnackBar
+      final failingAuth = _MockGoogleAuthProvider(
+        result: false,
+        error: 'GOOGLE_WEB_CLIENT_ID belum diisi di file .env.',
+      );
+      await tester.pumpWidget(
+        MultiProvider(
+          providers: [
+            ChangeNotifierProvider<AuthProvider>.value(value: failingAuth),
+            ChangeNotifierProvider(create: (_) => TableProvider()),
+            ChangeNotifierProvider(create: (_) => MenuProvider()),
+            ChangeNotifierProvider(create: (_) => CartProvider()),
+            ChangeNotifierProvider(create: (_) => OrderProvider()),
+            ChangeNotifierProvider(create: (_) => AdminDashboardProvider()),
+          ],
+          child: MaterialApp(
+            theme: AppTheme.lightTheme,
+            home: const RegisterScreen(),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(find.text('Google'));
+      await tester.tap(find.text('Google'));
+      await tester.pumpAndSettle();
+      expect(failingAuth.googleTapCount, 1);
+      expect(
+        find.text('GOOGLE_WEB_CLIENT_ID belum diisi di file .env.'),
+        findsOneWidget,
+      );
+
+      // 3. Successful Google sign-in navigates to role screen and clears auth stack
+      final successAuth = _MockGoogleAuthProvider(
+        result: true,
+        profile: ProfileModel(
+          id: 'google-admin-1',
+          fullName: 'Google Admin',
+          role: 'admin',
+          email: 'admin@gmail.com',
+        ),
+      );
+      await tester.pumpWidget(
+        MultiProvider(
+          providers: [
+            ChangeNotifierProvider<AuthProvider>.value(value: successAuth),
+            ChangeNotifierProvider(create: (_) => TableProvider()),
+            ChangeNotifierProvider(create: (_) => MenuProvider()),
+            ChangeNotifierProvider(create: (_) => CartProvider()),
+            ChangeNotifierProvider(create: (_) => OrderProvider()),
+            ChangeNotifierProvider(create: (_) => AdminDashboardProvider()),
+          ],
+          child: MaterialApp(
+            theme: AppTheme.lightTheme,
+            home: const LoginScreen(),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(find.text('Google'));
+      await tester.tap(find.text('Google'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.pump(const Duration(milliseconds: 500));
+
+      expect(successAuth.googleTapCount, 1);
+      expect(find.byType(AdminMainScreen), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
+}
+
+class _MockGoogleAuthProvider extends AuthProvider {
+  _MockGoogleAuthProvider({
+    required this.result,
+    this.profile,
+    this.error,
+  });
+
+  final bool result;
+  final ProfileModel? profile;
+  final String? error;
+  int googleTapCount = 0;
+
+  @override
+  ProfileModel? get currentProfile => result ? profile : null;
+
+  @override
+  String? get errorMessage => error;
+
+  @override
+  Future<bool> loginWithGoogle() async {
+    googleTapCount++;
+    return result;
+  }
 }
 
 class _FailingUpdateOrderProvider extends OrderProvider {

@@ -3,13 +3,9 @@ import 'package:flutter/services.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:provider/provider.dart';
 import '../../core/constants/app_colors.dart';
-import '../../models/profile_model.dart';
 import '../../providers/auth_provider.dart';
 import '../../providers/order_provider.dart';
-import '../admin/admin_main_screen.dart';
-import '../customer/customer_main_screen.dart';
-import '../dapur/dapur_kds_screen.dart';
-import '../kasir/kasir_main_screen.dart';
+import 'auth_flow_helper.dart';
 import 'register_screen.dart';
 import 'welcome_screen.dart';
 import 'widgets/auth_text_field.dart';
@@ -65,7 +61,7 @@ class _LoginScreenState extends State<LoginScreen> {
       final profile = authProvider.currentProfile!;
       // Navigate immediately; sync data in the background so login isn't blocked.
       orderProvider.syncAfterLogin(profile).catchError((_) {});
-      _navigateForRole(profile);
+      navigateForAuthProfile(context, profile);
     } else {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
@@ -77,24 +73,6 @@ class _LoginScreenState extends State<LoginScreen> {
         ),
       );
     }
-  }
-
-  void _navigateForRole(ProfileModel profile) {
-    Widget destination;
-    if (profile.isAdmin) {
-      destination = const AdminMainScreen();
-    } else if (profile.isDapur) {
-      destination = const DapurKdsScreen();
-    } else if (profile.isUser) {
-      destination = const CustomerMainScreen();
-    } else {
-      destination = const KasirMainScreen();
-    }
-
-    Navigator.pushReplacement(
-      context,
-      MaterialPageRoute(builder: (_) => destination),
-    );
   }
 
   void _handleBack() {
@@ -424,16 +402,9 @@ class _LoginScreenState extends State<LoginScreen> {
 
                         // Social Auth Button: Google (Centered, OTP Removed)
                         SocialAuthRow(
-                          onGoogleTap: () {
-                            ScaffoldMessenger.of(context).showSnackBar(
-                              const SnackBar(
-                                content: Text(
-                                  'Login via Google belum diaktifkan.',
-                                ),
-                                backgroundColor: AppColors.roastedCoffee,
-                              ),
-                            );
-                          },
+                          isLoading: auth.isLoading,
+                          onGoogleTap: () =>
+                              signInWithGoogleAndNavigate(context),
                         ),
 
                         const SizedBox(height: 26),

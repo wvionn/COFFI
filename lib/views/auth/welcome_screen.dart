@@ -1,12 +1,48 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:google_fonts/google_fonts.dart';
+import 'package:provider/provider.dart';
 import '../../core/constants/app_colors.dart';
+import '../../providers/order_provider.dart';
+import '../../services/auth_service.dart';
+import 'auth_flow_helper.dart';
 import 'login_screen.dart';
 
-class WelcomeScreen extends StatelessWidget {
+class WelcomeScreen extends StatefulWidget {
   const WelcomeScreen({super.key});
 
+  @override
+  State<WelcomeScreen> createState() => _WelcomeScreenState();
+}
+
+class _WelcomeScreenState extends State<WelcomeScreen> {
+  bool _hasRedirectedSession = false;
+
+  @override
+  void initState() {
+    super.initState();
+    AuthService.instance.profileNotifier.addListener(_handleRestoredSession);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _handleRestoredSession();
+    });
+  }
+
+  @override
+  void dispose() {
+    AuthService.instance.profileNotifier.removeListener(_handleRestoredSession);
+    super.dispose();
+  }
+
+  void _handleRestoredSession() {
+    if (!mounted || _hasRedirectedSession) return;
+    if (!(ModalRoute.of(context)?.isCurrent ?? true)) return;
+    final profile = AuthService.instance.currentProfile;
+    if (profile == null) return;
+
+    _hasRedirectedSession = true;
+    context.read<OrderProvider>().syncAfterLogin(profile).catchError((_) {});
+    navigateForAuthProfile(context, profile);
+  }
   @override
   Widget build(BuildContext context) {
     final bottomInset = MediaQuery.paddingOf(context).bottom;

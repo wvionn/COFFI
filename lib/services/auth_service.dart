@@ -1,8 +1,11 @@
 import 'dart:async';
 import 'dart:io';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
+import 'package:google_sign_in/google_sign_in.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
+import '../core/constants/supabase_config.dart';
 import '../models/profile_model.dart';
 import 'supabase_service.dart';
 
@@ -89,6 +92,8 @@ class AuthService {
   }
 
   ProfileModel? _currentProfile;
+  bool _signedInWithGoogle = false;
+  bool _authListenerInitialized = false;
   ProfileModel? get currentProfile => _currentProfile;
   final ValueNotifier<ProfileModel?> profileNotifier =
       ValueNotifier<ProfileModel?>(null);
@@ -96,6 +101,41 @@ class AuthService {
   void _setCurrentProfile(ProfileModel? profile) {
     _currentProfile = profile;
     profileNotifier.value = profile;
+  }
+
+  /// Restores any active Supabase Auth session (e.g. after Web OAuth redirect)
+  /// and subscribes to auth state changes once.
+  Future<ProfileModel?> initAuthListenerAndRestore() async {
+    final sb = SupabaseService.instance;
+    if (!sb.isConnected) return null;
+
+    if (!_authListenerInitialized) {
+      _authListenerInitialized = true;
+      sb.client.auth.onAuthStateChange.listen((data) async {
+        if (data.event == AuthChangeEvent.signedIn &&
+            data.session?.user != null &&
+            _currentProfile?.id != data.session!.user.id) {
+          try {
+            await _resolveSupabaseProfile(data.session!.user);
+          } catch (e) {
+            debugPrint('Error resolving profile on auth state change: $e');
+          }
+        } else if (data.event == AuthChangeEvent.signedOut) {
+          _signedInWithGoogle = false;
+          _setCurrentProfile(null);
+        }
+      });
+    }
+
+    final currentUser = sb.client.auth.currentUser;
+    if (currentUser != null && _currentProfile == null) {
+      try {
+        return await _resolveSupabaseProfile(currentUser);
+      } catch (e) {
+        debugPrint('Error restoring Supabase session: $e');
+      }
+    }
+    return _currentProfile;
   }
 
   // Demo accounts for fast testing & presentation
@@ -341,114 +381,10 @@ class AuthService {
             )
             .timeout(_authTimeout);
         if (res.user != null) {
-          final metaAvatar = res.user!.userMetadata?['avatar_url']?.toString();
-          // Self-heal legacy accounts where a base64 avatar was written into
-          // auth.user_metadata (which bloats the JWT Authorization header).
-          if (metaAvatar != null &&
-              (metaAvatar.startsWith('data:image/') || metaAvatar.length > 512)) {
-            await _saveLocalAvatar(
-              ProfileModel(
-                id: res.user!.id,
-                fullName:
-                    res.user!.userMetadata?['full_name']?.toString() ??
-                    cleanEmail.split('@').first,
-                role: 'user',
-                email: cleanEmail,
-              ),
-              metaAvatar,
-            );
-            try {
-              await sb.client.auth
-                  .updateUser(UserAttributes(data: {'avatar_url': null}))
-                  .timeout(_profileSyncTimeout);
-              await sb.client.auth.refreshSession().timeout(
-                _profileSyncTimeout,
-              );
-            } catch (healErr) {
-              debugPrint('Notice: auto-heal bloated JWT skipped: $healErr');
-            }
-          }
-
-          Map<String, dynamic>? profileData;
-          try {
-            profileData = await sb.client
-                .from('profiles')
-                .select()
-                .eq('id', res.user!.id)
-                .maybeSingle()
-                .timeout(_profileSyncTimeout);
-          } catch (profileFetchErr) {
-            debugPrint(
-              'Notice: fetch profile during login failed (using auth user fallback): $profileFetchErr',
-            );
-          }
-
-          final inferredRole = _inferStaffRoleFromEmail(cleanEmail);
-          if (profileData != null) {
-            final profile = ProfileModel.fromMap(profileData);
-            var effectiveProfile =
-                (inferredRole != null &&
-                    profile.role.toLowerCase().trim() != inferredRole)
-                ? profile.copyWith(role: inferredRole, email: cleanEmail)
-                : ((profile.email == null || profile.email!.isEmpty)
-                      ? profile.copyWith(email: cleanEmail)
-                      : profile);
-            effectiveProfile = await _hydrateAvatar(
-              effectiveProfile,
-              metadataAvatarUrl: metaAvatar,
-            );
-            _setCurrentProfile(effectiveProfile);
-            if (effectiveProfile.role != profile.role ||
-                profile.email != effectiveProfile.email) {
-              unawaited(
-                _syncAuthenticatedStaffMetadataAndProfile(sb, effectiveProfile),
-              );
-            }
-            unawaited(sb.refreshRealtimeSubscriptions());
-            return _currentProfile;
-          } else {
-            // Determine role dynamically from metadata, demo list, or email keywords
-            String resolvedRole = 'user';
-            String resolvedName =
-                res.user!.userMetadata?['full_name']?.toString() ??
-                email.split('@').first;
-
-            if (res.user!.userMetadata?['role'] != null) {
-              resolvedRole = res.user!.userMetadata!['role']
-                  .toString()
-                  .toLowerCase();
-            }
-            if (inferredRole != null && resolvedRole != inferredRole) {
-              resolvedRole = inferredRole;
-            }
-            final matchedDemo = _demoStaffList
-                .where((s) => s.email?.toLowerCase() == cleanEmail)
-                .toList();
-            if (matchedDemo.isNotEmpty) {
-              if (inferredRole == null &&
-                  res.user!.userMetadata?['role'] == null) {
-                resolvedRole = matchedDemo.first.role;
-              }
-              resolvedName = matchedDemo.first.fullName;
-            }
-
-            final newProfile = await _hydrateAvatar(
-              ProfileModel(
-                id: res.user!.id,
-                fullName: resolvedName,
-                role: resolvedRole,
-                email: cleanEmail,
-                isActive: true,
-              ),
-              metadataAvatarUrl: metaAvatar,
-            );
-            _setCurrentProfile(newProfile);
-            unawaited(
-              _syncAuthenticatedStaffMetadataAndProfile(sb, newProfile),
-            );
-            unawaited(sb.refreshRealtimeSubscriptions());
-            return _currentProfile;
-          }
+          return await _resolveSupabaseProfile(
+            res.user!,
+            fallbackEmail: cleanEmail,
+          );
         }
       } catch (e) {
         debugPrint('Auth signInWithEmail error: $e');
@@ -500,6 +436,233 @@ class AuthService {
     } else {
       _setCurrentProfile(_demoStaffList[1]);
     }
+    return _currentProfile;
+  }
+
+  /// Login / Register via Google.
+  /// - On Web (`kIsWeb`), redirects via Supabase OAuth (`signInWithOAuth`).
+  /// - On Android/iOS, uses native `GoogleSignIn` + `signInWithIdToken`.
+  /// Returns `null` without throwing when cancelled or redirecting.
+  Future<ProfileModel?> signInWithGoogle() async {
+    final sb = SupabaseService.instance;
+    if (!sb.isConnected) {
+      throw Exception(
+        'Supabase belum terkonfigurasi. Pastikan SUPABASE_URL dan SUPABASE_ANON_KEY di .env sudah diisi.',
+      );
+    }
+
+    if (kIsWeb) {
+      try {
+        final launched = await sb.client.auth.signInWithOAuth(
+          OAuthProvider.google,
+          redirectTo: Uri.base.origin,
+        );
+        if (!launched) {
+          throw Exception('Gagal membuka halaman login Google.');
+        }
+        return null;
+      } catch (e) {
+        debugPrint('Auth web signInWithOAuth error: $e');
+        rethrow;
+      }
+    }
+
+    final isMobile = defaultTargetPlatform == TargetPlatform.android ||
+        defaultTargetPlatform == TargetPlatform.iOS;
+    if (!isMobile) {
+      throw Exception(
+        'Login Google didukung di Android, iOS, dan Browser (Web).',
+      );
+    }
+
+    if (!SupabaseConfig.isGoogleConfigured()) {
+      throw Exception('GOOGLE_WEB_CLIENT_ID belum diisi di file .env.');
+    }
+
+    try {
+      final iosClientId = SupabaseConfig.googleIosClientId.trim();
+      final googleSignIn = GoogleSignIn(
+        serverClientId: SupabaseConfig.googleWebClientId.trim(),
+        clientId: defaultTargetPlatform == TargetPlatform.iOS &&
+                iosClientId.isNotEmpty
+            ? iosClientId
+            : null,
+        scopes: const ['email', 'profile'],
+      );
+
+      final googleUser = await googleSignIn.signIn();
+      if (googleUser == null) {
+        return null;
+      }
+
+      final googleAuth = await googleUser.authentication;
+      final idToken = googleAuth.idToken;
+      if (idToken == null || idToken.isEmpty) {
+        throw Exception(
+          'Gagal mendapatkan Google ID Token. Pastikan GOOGLE_WEB_CLIENT_ID di .env adalah Client ID tipe Web Application.',
+        );
+      }
+
+      final res = await sb.client.auth.signInWithIdToken(
+        provider: OAuthProvider.google,
+        idToken: idToken,
+        accessToken: googleAuth.accessToken,
+      );
+
+      if (res.user == null) {
+        throw Exception('Autentikasi Google ke Supabase gagal.');
+      }
+
+      final profile = await _resolveSupabaseProfile(
+        res.user!,
+        fallbackName: googleUser.displayName,
+        fallbackEmail: googleUser.email,
+      );
+      _signedInWithGoogle = true;
+      return profile;
+    } on PlatformException catch (e) {
+      debugPrint('Google Sign-In PlatformException: ${e.code} - ${e.message}');
+      if (e.code == GoogleSignIn.kSignInCanceledError) {
+        return null;
+      }
+      final details = '${e.code} ${e.message ?? ''}'.toLowerCase();
+      if (details.contains('10:') || details.contains('developer_error')) {
+        throw Exception(
+          'Konfigurasi Google Sign-In Android belum cocok (Error 10). Periksa SHA-1 dan package name com.cafeku.cafeku di Google Cloud Console.',
+        );
+      }
+      if (details.contains('network')) {
+        throw Exception('Koneksi internet bermasalah saat login Google.');
+      }
+      throw Exception('Login Google gagal: ${e.message ?? e.code}');
+    } catch (e) {
+      debugPrint('Auth signInWithGoogle error: $e');
+      rethrow;
+    }
+  }
+
+  Future<ProfileModel?> _resolveSupabaseProfile(
+    User user, {
+    String? fallbackName,
+    String? fallbackEmail,
+  }) async {
+    final sb = SupabaseService.instance;
+    final cleanEmail = (user.email ?? fallbackEmail ?? '').trim().toLowerCase();
+    final metaAvatar =
+        (user.userMetadata?['avatar_url'] ?? user.userMetadata?['picture'])
+            ?.toString();
+
+    // Self-heal legacy accounts where a base64 avatar was written into
+    // auth.user_metadata (which bloats the JWT Authorization header).
+    if (metaAvatar != null &&
+        (metaAvatar.startsWith('data:image/') || metaAvatar.length > 512)) {
+      await _saveLocalAvatar(
+        ProfileModel(
+          id: user.id,
+          fullName:
+              user.userMetadata?['full_name']?.toString() ??
+              (cleanEmail.isNotEmpty ? cleanEmail.split('@').first : 'Pelanggan'),
+          role: 'user',
+          email: cleanEmail.isNotEmpty ? cleanEmail : null,
+        ),
+        metaAvatar,
+      );
+      try {
+        await sb.client.auth
+            .updateUser(UserAttributes(data: {'avatar_url': null}))
+            .timeout(_profileSyncTimeout);
+        await sb.client.auth.refreshSession().timeout(_profileSyncTimeout);
+      } catch (healErr) {
+        debugPrint('Notice: auto-heal bloated JWT skipped: $healErr');
+      }
+    }
+
+    Map<String, dynamic>? profileData;
+    try {
+      profileData = await sb.client
+          .from('profiles')
+          .select()
+          .eq('id', user.id)
+          .maybeSingle()
+          .timeout(_profileSyncTimeout);
+    } catch (profileFetchErr) {
+      debugPrint(
+        'Notice: fetch profile during login failed (using auth user fallback): $profileFetchErr',
+      );
+    }
+
+    final inferredRole =
+        cleanEmail.isNotEmpty ? _inferStaffRoleFromEmail(cleanEmail) : null;
+
+    if (profileData != null) {
+      final profile = ProfileModel.fromMap(profileData);
+      if (!profile.isActive) {
+        await sb.client.auth.signOut();
+        throw Exception('Akun Anda sedang dinonaktifkan. Hubungi admin.');
+      }
+      var effectiveProfile =
+          (inferredRole != null &&
+              profile.role.toLowerCase().trim() != inferredRole)
+          ? profile.copyWith(role: inferredRole, email: cleanEmail)
+          : ((profile.email == null || profile.email!.isEmpty) &&
+                    cleanEmail.isNotEmpty
+                ? profile.copyWith(email: cleanEmail)
+                : profile);
+      effectiveProfile = await _hydrateAvatar(
+        effectiveProfile,
+        metadataAvatarUrl: metaAvatar,
+      );
+      _setCurrentProfile(effectiveProfile);
+      if (effectiveProfile.role != profile.role ||
+          profile.email != effectiveProfile.email) {
+        unawaited(
+          _syncAuthenticatedStaffMetadataAndProfile(sb, effectiveProfile),
+        );
+      }
+      unawaited(sb.refreshRealtimeSubscriptions());
+      return _currentProfile;
+    }
+
+    String resolvedRole = 'user';
+    final metaName =
+        user.userMetadata?['full_name'] ?? user.userMetadata?['name'];
+    String resolvedName = (metaName != null && metaName.toString().trim().isNotEmpty)
+        ? metaName.toString().trim()
+        : (fallbackName?.trim().isNotEmpty == true
+              ? fallbackName!.trim()
+              : (cleanEmail.isNotEmpty ? cleanEmail.split('@').first : 'Pelanggan'));
+
+    if (user.userMetadata?['role'] != null) {
+      resolvedRole = user.userMetadata!['role'].toString().toLowerCase();
+    }
+    if (inferredRole != null && resolvedRole != inferredRole) {
+      resolvedRole = inferredRole;
+    }
+    if (cleanEmail.isNotEmpty) {
+      final matchedDemo = _demoStaffList
+          .where((s) => s.email?.toLowerCase() == cleanEmail)
+          .toList();
+      if (matchedDemo.isNotEmpty) {
+        if (inferredRole == null && user.userMetadata?['role'] == null) {
+          resolvedRole = matchedDemo.first.role;
+        }
+        resolvedName = matchedDemo.first.fullName;
+      }
+    }
+
+    final newProfile = await _hydrateAvatar(
+      ProfileModel(
+        id: user.id,
+        fullName: resolvedName,
+        role: resolvedRole,
+        email: cleanEmail.isNotEmpty ? cleanEmail : null,
+        isActive: true,
+      ),
+      metadataAvatarUrl: metaAvatar,
+    );
+    _setCurrentProfile(newProfile);
+    unawaited(_syncAuthenticatedStaffMetadataAndProfile(sb, newProfile));
+    unawaited(sb.refreshRealtimeSubscriptions());
     return _currentProfile;
   }
 
@@ -663,6 +826,15 @@ class AuthService {
         await sb.client.auth.signOut().timeout(const Duration(seconds: 5));
       } catch (_) {}
     }
+    if (_signedInWithGoogle &&
+        !kIsWeb &&
+        (defaultTargetPlatform == TargetPlatform.android ||
+            defaultTargetPlatform == TargetPlatform.iOS)) {
+      try {
+        await GoogleSignIn().signOut();
+      } catch (_) {}
+    }
+    _signedInWithGoogle = false;
     _setCurrentProfile(null);
     if (sb.isConnected) {
       unawaited(sb.refreshRealtimeSubscriptions());
