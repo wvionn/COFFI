@@ -9,6 +9,26 @@ class AuthProvider extends ChangeNotifier {
   bool _isLoading = false;
   String? _errorMessage;
 
+  AuthProvider() {
+    _currentProfile = _authService.currentProfile;
+    _authService.profileNotifier.addListener(_onServiceProfileChanged);
+  }
+
+  void _onServiceProfileChanged() {
+    final latest = _authService.profileNotifier.value;
+    if (_currentProfile?.id != latest?.id ||
+        _currentProfile?.role != latest?.role) {
+      _currentProfile = latest;
+      notifyListeners();
+    }
+  }
+
+  @override
+  void dispose() {
+    _authService.profileNotifier.removeListener(_onServiceProfileChanged);
+    super.dispose();
+  }
+
   ProfileModel? get currentProfile => _currentProfile;
   bool get isLoading => _isLoading;
   String? get errorMessage => _errorMessage;
@@ -80,6 +100,28 @@ class AuthProvider extends ChangeNotifier {
     } catch (e) {
       _isLoading = false;
       _errorMessage = e.toString();
+      notifyListeners();
+      return false;
+    }
+  }
+
+  Future<bool> loginWithGoogle() async {
+    _isLoading = true;
+    _errorMessage = null;
+    notifyListeners();
+
+    try {
+      final profile = await _authService.signInWithGoogle();
+      _currentProfile = profile;
+      _isLoading = false;
+      notifyListeners();
+      return profile != null;
+    } catch (e) {
+      _isLoading = false;
+      final raw = e.toString();
+      _errorMessage = raw.startsWith('Exception: ')
+          ? raw.substring('Exception: '.length)
+          : raw;
       notifyListeners();
       return false;
     }

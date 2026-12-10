@@ -5,13 +5,49 @@ import 'package:provider/provider.dart';
 import '../../core/constants/app_colors.dart';
 import '../../providers/auth_provider.dart';
 import '../../providers/order_provider.dart';
+import '../../services/auth_service.dart';
 import '../customer/customer_main_screen.dart';
+import 'auth_flow_helper.dart';
 import 'login_screen.dart';
 
-class WelcomeScreen extends StatelessWidget {
+class WelcomeScreen extends StatefulWidget {
   const WelcomeScreen({super.key});
 
+  @override
+  State<WelcomeScreen> createState() => _WelcomeScreenState();
+}
+
+class _WelcomeScreenState extends State<WelcomeScreen> {
+  bool _hasRedirectedSession = false;
+
+  @override
+  void initState() {
+    super.initState();
+    AuthService.instance.profileNotifier.addListener(_handleRestoredSession);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _handleRestoredSession();
+    });
+  }
+
+  @override
+  void dispose() {
+    AuthService.instance.profileNotifier.removeListener(_handleRestoredSession);
+    super.dispose();
+  }
+
+  void _handleRestoredSession() {
+    if (!mounted || _hasRedirectedSession) return;
+    if (!(ModalRoute.of(context)?.isCurrent ?? true)) return;
+    final profile = AuthService.instance.currentProfile;
+    if (profile == null) return;
+
+    _hasRedirectedSession = true;
+    context.read<OrderProvider>().syncAfterLogin(profile).catchError((_) {});
+    navigateForAuthProfile(context, profile);
+  }
+
   Future<void> _continueAsGuest(BuildContext context) async {
+    _hasRedirectedSession = true;
     final auth = context.read<AuthProvider>();
     final success = await auth.loginAsGuest();
     if (!context.mounted) return;
@@ -27,6 +63,8 @@ class WelcomeScreen extends StatelessWidget {
         context,
         MaterialPageRoute(builder: (_) => const CustomerMainScreen()),
       );
+    } else {
+      _hasRedirectedSession = false;
     }
   }
 

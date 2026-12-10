@@ -5,11 +5,13 @@ import '../../../core/constants/app_colors.dart';
 class SocialAuthRow extends StatelessWidget {
   final VoidCallback? onGoogleTap;
   final VoidCallback? onOtpTap; // Kept for backwards compatibility, not rendered
+  final bool isLoading;
 
   const SocialAuthRow({
     super.key,
     this.onGoogleTap,
     this.onOtpTap,
+    this.isLoading = false,
   });
 
   @override
@@ -21,7 +23,7 @@ class SocialAuthRow extends StatelessWidget {
           color: Colors.white,
           borderRadius: BorderRadius.circular(16),
           child: InkWell(
-            onTap: onGoogleTap,
+            onTap: isLoading ? null : onGoogleTap,
             borderRadius: BorderRadius.circular(16),
             child: Container(
               width: double.infinity,

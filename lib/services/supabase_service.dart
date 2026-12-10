@@ -204,6 +204,7 @@ class SupabaseService {
           }
         }
         _isInitialized = true;
+        await AuthService.instance.initAuthListenerAndRestore();
         _setupRealtimeSubscriptions();
         _startAutoSyncTimer();
         unawaited(StoreSettingsService.instance.load());
