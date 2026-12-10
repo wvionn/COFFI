@@ -1,4 +1,6 @@
+import 'dart:io';
 import 'package:flutter/foundation.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import '../models/profile_model.dart';
 import 'supabase_service.dart';
@@ -6,6 +8,82 @@ import 'supabase_service.dart';
 class AuthService {
   static final AuthService instance = AuthService._internal();
   AuthService._internal();
+
+  static const String _avatarPrefsPrefix = 'cafeku_profile_avatar_v1_';
+
+  bool get _isFlutterTest =>
+      !kIsWeb && Platform.environment.containsKey('FLUTTER_TEST');
+
+  String _avatarKeyForId(String id) => '$_avatarPrefsPrefix${id.trim()}';
+  String _avatarKeyForEmail(String email) =>
+      '${_avatarPrefsPrefix}email_${email.trim().toLowerCase()}';
+
+  Future<String?> _loadLocalAvatar({String? id, String? email}) async {
+    if (_isFlutterTest) return null;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      if (id != null && id.trim().isNotEmpty) {
+        final byId = prefs.getString(_avatarKeyForId(id));
+        if (byId != null && byId.trim().isNotEmpty) return byId.trim();
+      }
+      if (email != null &&
+          email.trim().isNotEmpty &&
+          email.trim().toLowerCase() != 'guest@coffi.com') {
+        final byEmail = prefs.getString(_avatarKeyForEmail(email));
+        if (byEmail != null && byEmail.trim().isNotEmpty) return byEmail.trim();
+      }
+    } catch (_) {}
+    return null;
+  }
+
+  Future<void> _saveLocalAvatar(ProfileModel profile, String? avatarUrl) async {
+    if (_isFlutterTest) return;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final cleanAvatar = avatarUrl?.trim() ?? '';
+      final hasEmail =
+          profile.email != null &&
+          profile.email!.trim().isNotEmpty &&
+          profile.email!.trim().toLowerCase() != 'guest@coffi.com';
+
+      if (cleanAvatar.isEmpty) {
+        await prefs.remove(_avatarKeyForId(profile.id));
+        if (hasEmail) {
+          await prefs.remove(_avatarKeyForEmail(profile.email!));
+        }
+      } else {
+        await prefs.setString(_avatarKeyForId(profile.id), cleanAvatar);
+        if (hasEmail) {
+          await prefs.setString(
+            _avatarKeyForEmail(profile.email!),
+            cleanAvatar,
+          );
+        }
+      }
+    } catch (_) {}
+  }
+
+  Future<ProfileModel> _hydrateAvatar(
+    ProfileModel profile, {
+    String? metadataAvatarUrl,
+  }) async {
+    final existing = profile.avatarUrl?.trim();
+    if (existing != null && existing.isNotEmpty) {
+      await _saveLocalAvatar(profile, existing);
+      return profile;
+    }
+    final meta = metadataAvatarUrl?.trim();
+    if (meta != null && meta.isNotEmpty) {
+      final hydrated = profile.copyWith(avatarUrl: meta);
+      await _saveLocalAvatar(hydrated, meta);
+      return hydrated;
+    }
+    final local = await _loadLocalAvatar(id: profile.id, email: profile.email);
+    if (local != null && local.isNotEmpty) {
+      return profile.copyWith(avatarUrl: local);
+    }
+    return profile;
+  }
 
   ProfileModel? _currentProfile;
   ProfileModel? get currentProfile => _currentProfile;
@@ -260,15 +338,20 @@ class AuthService {
               .maybeSingle();
 
           final inferredRole = _inferStaffRoleFromEmail(cleanEmail);
+          final metaAvatar = res.user!.userMetadata?['avatar_url']?.toString();
           if (profileData != null) {
             final profile = ProfileModel.fromMap(profileData);
-            final effectiveProfile =
+            var effectiveProfile =
                 (inferredRole != null &&
                     profile.role.toLowerCase().trim() != inferredRole)
                 ? profile.copyWith(role: inferredRole, email: cleanEmail)
                 : ((profile.email == null || profile.email!.isEmpty)
                       ? profile.copyWith(email: cleanEmail)
                       : profile);
+            effectiveProfile = await _hydrateAvatar(
+              effectiveProfile,
+              metadataAvatarUrl: metaAvatar,
+            );
             _setCurrentProfile(effectiveProfile);
             if (effectiveProfile.role != profile.role ||
                 profile.email != effectiveProfile.email) {
@@ -305,12 +388,15 @@ class AuthService {
               resolvedName = matchedDemo.first.fullName;
             }
 
-            final newProfile = ProfileModel(
-              id: res.user!.id,
-              fullName: resolvedName,
-              role: resolvedRole,
-              email: cleanEmail,
-              isActive: true,
+            final newProfile = await _hydrateAvatar(
+              ProfileModel(
+                id: res.user!.id,
+                fullName: resolvedName,
+                role: resolvedRole,
+                email: cleanEmail,
+                isActive: true,
+              ),
+              metadataAvatarUrl: metaAvatar,
             );
             _setCurrentProfile(newProfile);
             await _syncAuthenticatedStaffMetadataAndProfile(sb, newProfile);
@@ -330,7 +416,8 @@ class AuthService {
               .where((u) => u.isActive && u.email?.toLowerCase() == cleanEmail)
               .toList();
           if (matched.isNotEmpty) {
-            _setCurrentProfile(matched.first);
+            final hydrated = await _hydrateAvatar(matched.first);
+            _setCurrentProfile(hydrated);
             await sb.refreshRealtimeSubscriptions();
             return _currentProfile;
           }
@@ -346,7 +433,7 @@ class AuthService {
         .toList();
     if (matchedAny.isNotEmpty) {
       if (!matchedAny.first.isActive) return null;
-      _setCurrentProfile(matchedAny.first);
+      _setCurrentProfile(await _hydrateAvatar(matchedAny.first));
       return _currentProfile;
     }
 
@@ -406,6 +493,8 @@ class AuthService {
   Future<ProfileModel?> updateCurrentProfile({
     required String fullName,
     String? phone,
+    String? avatarUrl,
+    bool clearAvatar = false,
   }) async {
     final cleanName = fullName.trim();
     if (cleanName.isEmpty) return _currentProfile;
@@ -414,11 +503,17 @@ class AuthService {
     final existing = _currentProfile;
     if (existing == null) return null;
 
+    final String? nextAvatar = clearAvatar
+        ? null
+        : (avatarUrl != null ? avatarUrl.trim() : existing.avatarUrl);
     final updated = existing.copyWith(
       fullName: cleanName,
       phone: cleanPhone != null && cleanPhone.isNotEmpty ? cleanPhone : null,
+      avatarUrl: nextAvatar,
+      clearAvatarUrl: clearAvatar || (nextAvatar != null && nextAvatar.isEmpty),
     );
     _setCurrentProfile(updated);
+    await _saveLocalAvatar(updated, updated.avatarUrl);
 
     final idx = _demoStaffList.indexWhere((s) => s.id == existing.id);
     if (idx != -1) {
@@ -427,6 +522,24 @@ class AuthService {
 
     final sb = SupabaseService.instance;
     if (sb.isConnected) {
+      // Persist avatar & name in Supabase Auth user_metadata so it survives across devices/browsers
+      // even if public.profiles does not yet have an avatar_url column.
+      if (sb.client.auth.currentUser != null) {
+        try {
+          await sb.client.auth.updateUser(
+            UserAttributes(
+              data: {
+                'full_name': updated.fullName,
+                'phone': updated.phone,
+                'avatar_url': updated.avatarUrl ?? '',
+              },
+            ),
+          );
+        } catch (e) {
+          debugPrint('Notice: update auth metadata avatar failed: $e');
+        }
+      }
+
       final isUuid = RegExp(
         r'^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$',
       ).hasMatch(existing.id);
@@ -442,6 +555,15 @@ class AuthService {
               .eq('id', existing.id);
         } catch (e) {
           debugPrint('Notice: update profile in Supabase failed: $e');
+        }
+        // Best-effort update of avatar_url column if present in public.profiles
+        if (avatarUrl != null || clearAvatar) {
+          try {
+            await sb.client
+                .from('profiles')
+                .update({'avatar_url': updated.avatarUrl})
+                .eq('id', existing.id);
+          } catch (_) {}
         }
       }
     }

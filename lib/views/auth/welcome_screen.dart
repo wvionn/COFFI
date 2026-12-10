@@ -1,34 +1,11 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:google_fonts/google_fonts.dart';
-import 'package:provider/provider.dart';
 import '../../core/constants/app_colors.dart';
-import '../../providers/auth_provider.dart';
-import '../../providers/order_provider.dart';
-import '../customer/customer_main_screen.dart';
 import 'login_screen.dart';
 
 class WelcomeScreen extends StatelessWidget {
   const WelcomeScreen({super.key});
-
-  Future<void> _continueAsGuest(BuildContext context) async {
-    final auth = context.read<AuthProvider>();
-    final success = await auth.loginAsGuest();
-    if (!context.mounted) return;
-
-    if (success) {
-      try {
-        await context.read<OrderProvider>().syncAfterLogin(
-          auth.currentProfile,
-        );
-      } catch (_) {}
-      if (!context.mounted) return;
-      Navigator.pushReplacement(
-        context,
-        MaterialPageRoute(builder: (_) => const CustomerMainScreen()),
-      );
-    }
-  }
 
   @override
   Widget build(BuildContext context) {
@@ -240,62 +217,6 @@ class WelcomeScreen extends StatelessWidget {
                                       ),
                                     ),
                                   ),
-                                ),
-
-                                const SizedBox(height: 14),
-
-                                // Guest Mode Text Button
-                                Consumer<AuthProvider>(
-                                  builder: (context, auth, _) {
-                                    return SizedBox(
-                                      width: double.infinity,
-                                      child: TextButton(
-                                        onPressed: auth.isLoading
-                                            ? null
-                                            : () => _continueAsGuest(context),
-                                        style: TextButton.styleFrom(
-                                          minimumSize: const Size(
-                                            double.infinity,
-                                            48,
-                                          ),
-                                          padding: const EdgeInsets.symmetric(
-                                            vertical: 12,
-                                            horizontal: 16,
-                                          ),
-                                          shape: RoundedRectangleBorder(
-                                            borderRadius: BorderRadius.circular(
-                                              14,
-                                            ),
-                                          ),
-                                        ),
-                                        child: auth.isLoading
-                                            ? const SizedBox(
-                                                width: 20,
-                                                height: 20,
-                                                child:
-                                                    CircularProgressIndicator(
-                                                      strokeWidth: 2,
-                                                      color: AppColors
-                                                          .figmaHazelnut,
-                                                      semanticsLabel:
-                                                          'Memuat mode tamu',
-                                                    ),
-                                              )
-                                            : Text(
-                                                'Lanjutkan sebagai Tamu (Guest Mode)',
-                                                textAlign: TextAlign.center,
-                                                style:
-                                                    GoogleFonts.plusJakartaSans(
-                                                      fontSize: 14,
-                                                      fontWeight:
-                                                          FontWeight.w600,
-                                                      color: AppColors
-                                                          .figmaHazelnut,
-                                                    ),
-                                              ),
-                                      ),
-                                    );
-                                  },
                                 ),
                               ],
                             ),

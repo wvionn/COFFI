@@ -8,10 +8,12 @@ import '../../../models/product_model.dart';
 import '../../../providers/auth_provider.dart';
 import '../../../providers/menu_provider.dart';
 import '../../../providers/order_provider.dart';
+import '../../../services/avatar_picker.dart';
 import '../../../services/store_settings_service.dart';
 import '../../auth/welcome_screen.dart';
 import '../widgets/customer_product_customization_sheet.dart';
 import '../widgets/favorite_heart_button.dart';
+import '../widgets/user_avatar_widget.dart';
 import 'customer_orders_tab.dart';
 
 class CustomerProfileTab extends StatelessWidget {
@@ -111,21 +113,10 @@ class CustomerProfileTab extends StatelessWidget {
                               ),
                             ),
                             child: ClipOval(
-                              child: Image.asset(
-                                'assets/images/user_avatar.png',
-                                fit: BoxFit.cover,
-                                errorBuilder: (_, __, ___) => Container(
-                                  color: AppColors.figmaCoffee,
-                                  alignment: Alignment.center,
-                                  child: Text(
-                                    displayName[0].toUpperCase(),
-                                    style: GoogleFonts.plusJakartaSans(
-                                      color: Colors.white,
-                                      fontSize: 22,
-                                      fontWeight: FontWeight.w800,
-                                    ),
-                                  ),
-                                ),
+                              child: UserAvatarWidget(
+                                avatarUrl: profile?.avatarUrl,
+                                displayName: displayName,
+                                size: 60,
                               ),
                             ),
                           ),
@@ -764,6 +755,10 @@ class CustomerProfileTab extends StatelessWidget {
           : cleanDisplayName(profile?.fullName),
     );
     final phoneController = TextEditingController(text: profile?.phone ?? '');
+    String? selectedAvatarUrl = profile?.avatarUrl;
+    bool avatarChanged = false;
+    bool avatarCleared = false;
+    bool isPickingAvatar = false;
     String? errorMsg;
     bool isSaving = false;
 
@@ -774,6 +769,47 @@ class CustomerProfileTab extends StatelessWidget {
       builder: (sheetCtx) {
         return StatefulBuilder(
           builder: (ctx, setSheetState) {
+            Future<void> handlePickAvatar() async {
+              if (isSaving || isPickingAvatar) return;
+              setSheetState(() {
+                isPickingAvatar = true;
+                errorMsg = null;
+              });
+              try {
+                final rawBytes = await AvatarPickerService.pickImageBytes();
+                if (!ctx.mounted) return;
+                if (rawBytes == null || rawBytes.isEmpty) {
+                  setSheetState(() => isPickingAvatar = false);
+                  return;
+                }
+                final encoded = AvatarPickerService.encodeAvatarDataUrl(
+                  rawBytes,
+                );
+                if (!ctx.mounted) return;
+                if (encoded == null) {
+                  setSheetState(() {
+                    isPickingAvatar = false;
+                    errorMsg =
+                        'Format gambar tidak didukung. Pilih file JPG atau PNG.';
+                  });
+                  return;
+                }
+                setSheetState(() {
+                  selectedAvatarUrl = encoded;
+                  avatarChanged = true;
+                  avatarCleared = false;
+                  isPickingAvatar = false;
+                });
+              } catch (_) {
+                if (!ctx.mounted) return;
+                setSheetState(() {
+                  isPickingAvatar = false;
+                  errorMsg =
+                      'Gagal membaca file gambar. Coba pilih foto lain.';
+                });
+              }
+            }
+
             return AnimatedPadding(
               duration: const Duration(milliseconds: 150),
               padding: EdgeInsets.only(
@@ -823,44 +859,142 @@ class CustomerProfileTab extends StatelessWidget {
                       Center(
                         child: Column(
                           children: [
-                            Stack(
-                              children: [
-                                CircleAvatar(
-                                  radius: 34,
-                                  backgroundColor: AppColors.figmaSoftCream,
-                                  backgroundImage: const AssetImage(
-                                    'assets/images/user_avatar.png',
-                                  ),
-                                ),
-                                Positioned(
-                                  right: 0,
-                                  bottom: 0,
-                                  child: Container(
-                                    padding: const EdgeInsets.all(5),
-                                    decoration: BoxDecoration(
-                                      color: AppColors.figmaCoffee,
-                                      shape: BoxShape.circle,
-                                      border: Border.all(
-                                        color: Colors.white,
-                                        width: 1.5,
+                            Tooltip(
+                              message: 'Pilih foto profil baru',
+                              child: InkWell(
+                                key: const ValueKey('edit_profile_avatar_tap'),
+                                borderRadius: BorderRadius.circular(44),
+                                onTap: (isSaving || isPickingAvatar)
+                                    ? null
+                                    : handlePickAvatar,
+                                child: Padding(
+                                  padding: const EdgeInsets.all(4),
+                                  child: Stack(
+                                    children: [
+                                      Container(
+                                        width: 76,
+                                        height: 76,
+                                        decoration: BoxDecoration(
+                                          shape: BoxShape.circle,
+                                          color: AppColors.figmaSoftCream,
+                                          border: Border.all(
+                                            color: AppColors.borderSubtle,
+                                            width: 2,
+                                          ),
+                                        ),
+                                        child: ClipOval(
+                                          child: isPickingAvatar
+                                              ? const Center(
+                                                  child: SizedBox(
+                                                    width: 22,
+                                                    height: 22,
+                                                    child:
+                                                        CircularProgressIndicator(
+                                                          strokeWidth: 2.2,
+                                                          color: AppColors
+                                                              .figmaCoffee,
+                                                        ),
+                                                  ),
+                                                )
+                                              : UserAvatarWidget(
+                                                  avatarUrl: selectedAvatarUrl,
+                                                  displayName: cleanDisplayName(
+                                                    profile?.fullName,
+                                                  ),
+                                                  size: 76,
+                                                ),
+                                        ),
                                       ),
-                                    ),
-                                    child: const Icon(
-                                      Icons.camera_alt_outlined,
-                                      color: Colors.white,
-                                      size: 13,
-                                    ),
+                                      Positioned(
+                                        right: 0,
+                                        bottom: 0,
+                                        child: Container(
+                                          padding: const EdgeInsets.all(6),
+                                          decoration: BoxDecoration(
+                                            color: AppColors.figmaCoffee,
+                                            shape: BoxShape.circle,
+                                            border: Border.all(
+                                              color: Colors.white,
+                                              width: 2,
+                                            ),
+                                          ),
+                                          child: const Icon(
+                                            Icons.camera_alt_outlined,
+                                            color: Colors.white,
+                                            size: 14,
+                                          ),
+                                        ),
+                                      ),
+                                    ],
                                   ),
                                 ),
-                              ],
+                              ),
                             ),
                             const SizedBox(height: 6),
-                            Text(
-                              'Foto profil standar akun COFFI',
-                              style: GoogleFonts.plusJakartaSans(
-                                fontSize: 11,
-                                color: AppColors.textMuted,
-                              ),
+                            Wrap(
+                              alignment: WrapAlignment.center,
+                              spacing: 8,
+                              children: [
+                                TextButton.icon(
+                                  style: TextButton.styleFrom(
+                                    foregroundColor: AppColors.figmaCoffee,
+                                    minimumSize: const Size(44, 36),
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 10,
+                                      vertical: 6,
+                                    ),
+                                  ),
+                                  onPressed: (isSaving || isPickingAvatar)
+                                      ? null
+                                      : handlePickAvatar,
+                                  icon: const Icon(
+                                    Icons.photo_library_outlined,
+                                    size: 16,
+                                  ),
+                                  label: Text(
+                                    isPickingAvatar
+                                        ? 'Memproses foto...'
+                                        : 'Ganti Foto Profil',
+                                    style: GoogleFonts.plusJakartaSans(
+                                      fontSize: 12.5,
+                                      fontWeight: FontWeight.w700,
+                                    ),
+                                  ),
+                                ),
+                                if (selectedAvatarUrl != null &&
+                                    selectedAvatarUrl!.trim().isNotEmpty)
+                                  TextButton.icon(
+                                    style: TextButton.styleFrom(
+                                      foregroundColor: AppColors.berryRed,
+                                      minimumSize: const Size(44, 36),
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 10,
+                                        vertical: 6,
+                                      ),
+                                    ),
+                                    onPressed: (isSaving || isPickingAvatar)
+                                        ? null
+                                        : () {
+                                            setSheetState(() {
+                                              selectedAvatarUrl = null;
+                                              avatarChanged = true;
+                                              avatarCleared = true;
+                                              errorMsg = null;
+                                            });
+                                          },
+                                    icon: const Icon(
+                                      Icons.delete_outline_rounded,
+                                      size: 16,
+                                    ),
+                                    label: Text(
+                                      'Hapus Foto',
+                                      style: GoogleFonts.plusJakartaSans(
+                                        fontSize: 12.5,
+                                        fontWeight: FontWeight.w700,
+                                      ),
+                                    ),
+                                  ),
+                              ],
                             ),
                           ],
                         ),
@@ -972,6 +1106,10 @@ class CustomerProfileTab extends StatelessWidget {
                                   final ok = await auth.updateProfile(
                                     fullName: cleanName,
                                     phone: phoneController.text.trim(),
+                                    avatarUrl: avatarChanged && !avatarCleared
+                                        ? selectedAvatarUrl
+                                        : null,
+                                    clearAvatar: avatarCleared,
                                   );
                                   if (!ctx.mounted) return;
                                   setSheetState(() => isSaving = false);

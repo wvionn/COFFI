@@ -7,6 +7,7 @@ import '../../../providers/cart_provider.dart';
 import '../../../providers/menu_provider.dart';
 import '../widgets/customer_favorite_card.dart';
 import '../widgets/banner.dart';
+import '../widgets/user_avatar_widget.dart';
 
 class CustomerDashboardTab extends StatefulWidget {
   final VoidCallback onNavigateToMenu;
@@ -223,24 +224,10 @@ class _CustomerDashboardTabState extends State<CustomerDashboardTab> {
                           ],
                         ),
                         child: ClipOval(
-                          child: Image.asset(
-                            'assets/images/user_avatar.png',
-                            fit: BoxFit.cover,
-                            errorBuilder: (_, __, ___) => Container(
-                              color: AppColors.figmaCoffee,
-                              child: Center(
-                                child: Text(
-                                  firstName.isNotEmpty
-                                      ? firstName[0].toUpperCase()
-                                      : 'U',
-                                  style: GoogleFonts.plusJakartaSans(
-                                    color: Colors.white,
-                                    fontWeight: FontWeight.w800,
-                                    fontSize: 16,
-                                  ),
-                                ),
-                              ),
-                            ),
+                          child: UserAvatarWidget(
+                            avatarUrl: profile?.avatarUrl,
+                            displayName: firstName,
+                            size: 44,
                           ),
                         ),
                       ),

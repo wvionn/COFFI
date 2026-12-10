@@ -111,6 +111,8 @@ class AuthProvider extends ChangeNotifier {
   Future<bool> updateProfile({
     required String fullName,
     String? phone,
+    String? avatarUrl,
+    bool clearAvatar = false,
   }) async {
     _isLoading = true;
     _errorMessage = null;
@@ -119,6 +121,8 @@ class AuthProvider extends ChangeNotifier {
       final updated = await _authService.updateCurrentProfile(
         fullName: fullName,
         phone: phone,
+        avatarUrl: avatarUrl,
+        clearAvatar: clearAvatar,
       );
       _currentProfile = updated;
       _isLoading = false;
