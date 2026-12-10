@@ -42,7 +42,6 @@ class MidtransChargeResult {
   });
 
   bool get hasQr =>
-      (sandboxScanUrl != null && sandboxScanUrl!.trim().isNotEmpty) ||
       (qrString != null && qrString!.trim().isNotEmpty) ||
       (qrUrl != null && qrUrl!.trim().isNotEmpty);
 

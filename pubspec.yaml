@@ -46,6 +46,9 @@ dependencies:
   qr_flutter: ^4.1.0
   pdf: ^3.11.3
   printing: ^5.14.2
+  image: ^4.13.1
+  path_provider: ^2.1.6
+  web: ^1.1.1
 
 dev_dependencies:
   flutter_test:

@@ -1138,6 +1138,109 @@ class _CustomerPaymentSheetState extends State<CustomerPaymentSheet>
                   ],
                 ),
               ),
+            ] else if (charge != null && charge.hasVa) ...[
+              // Live Midtrans Virtual Account Display
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.all(18),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFFAF6F2),
+                  borderRadius: BorderRadius.circular(20),
+                  border: Border.all(
+                    color: _isScanningVisual || _isVerifiedCelebration
+                        ? AppColors.matchaGreen
+                        : const Color(0xFFEADBCE),
+                    width: 1.5,
+                  ),
+                ),
+                child: Column(
+                  children: [
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 4,
+                      ),
+                      decoration: BoxDecoration(
+                        color: AppColors.figmaCoffee,
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      child: Text(
+                        'VIRTUAL ACCOUNT • ${charge.bankName ?? _selectedBank.toUpperCase()}',
+                        style: GoogleFonts.plusJakartaSans(
+                          fontSize: 10.5,
+                          fontWeight: FontWeight.w900,
+                          letterSpacing: 0.7,
+                          color: Colors.white,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    SelectableText(
+                      charge.vaNumber!,
+                      textAlign: TextAlign.center,
+                      style: GoogleFonts.plusJakartaSans(
+                        fontSize: 22,
+                        fontWeight: FontWeight.w900,
+                        letterSpacing: 1.4,
+                        color: AppColors.figmaCoffee,
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    Text(
+                      formatRupiah(charge.grossAmount),
+                      style: GoogleFonts.plusJakartaSans(
+                        fontSize: 16,
+                        fontWeight: FontWeight.w800,
+                        color: const Color(0xFF6B5648),
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    OutlinedButton.icon(
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: AppColors.figmaCoffee,
+                        side: const BorderSide(color: Color(0xFFD6C2B2)),
+                        minimumSize: const Size(0, 44),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                      ),
+                      onPressed: () async {
+                        await Clipboard.setData(
+                          ClipboardData(text: charge.vaNumber!),
+                        );
+                        if (!mounted) return;
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          const SnackBar(
+                            content: Text(
+                              'Nomor Virtual Account berhasil disalin.',
+                            ),
+                            backgroundColor: AppColors.figmaCoffee,
+                          ),
+                        );
+                      },
+                      icon: const Icon(Icons.copy_rounded, size: 16),
+                      label: Text(
+                        'Salin Nomor VA',
+                        style: GoogleFonts.plusJakartaSans(
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    Text(
+                      charge.isSandbox
+                          ? 'Salin Nomor VA di atas lalu bayar lewat simulator.sandbox.midtrans.com (${(charge.bankName ?? _selectedBank).toUpperCase()}) untuk memicu status Settlement.'
+                          : 'Transfer tepat sebesar ${formatRupiah(charge.grossAmount)}. Status akan otomatis Lunas & diteruskan untuk validasi kasir.',
+                      textAlign: TextAlign.center,
+                      style: GoogleFonts.plusJakartaSans(
+                        fontSize: 11.5,
+                        height: 1.45,
+                        color: const Color(0xFF8C7769),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
             ] else if (charge != null && charge.hasQr) ...[
               // Live Midtrans QRIS Code Container
               Container(
@@ -1249,74 +1352,6 @@ class _CustomerPaymentSheetState extends State<CustomerPaymentSheet>
                         ),
                       ),
                     ],
-                  ],
-                ),
-              ),
-            ] else if (charge != null && charge.hasVa) ...[
-              // Live Midtrans Virtual Account Display
-              Container(
-                width: double.infinity,
-                padding: const EdgeInsets.all(18),
-                decoration: BoxDecoration(
-                  color: const Color(0xFFFAF6F2),
-                  borderRadius: BorderRadius.circular(20),
-                  border: Border.all(
-                    color: _isScanningVisual || _isVerifiedCelebration
-                        ? AppColors.matchaGreen
-                        : const Color(0xFFEADBCE),
-                    width: 1.5,
-                  ),
-                ),
-                child: Column(
-                  children: [
-                    Text(
-                      'VIRTUAL ACCOUNT ${charge.bankName ?? _selectedBank.toUpperCase()}',
-                      style: GoogleFonts.plusJakartaSans(
-                        fontSize: 12,
-                        fontWeight: FontWeight.w800,
-                        letterSpacing: 0.7,
-                        color: AppColors.figmaCoffee,
-                      ),
-                    ),
-                    const SizedBox(height: 10),
-                    SelectableText(
-                      charge.vaNumber!,
-                      style: GoogleFonts.plusJakartaSans(
-                        fontSize: 22,
-                        fontWeight: FontWeight.w900,
-                        letterSpacing: 1.4,
-                        color: AppColors.figmaCoffee,
-                      ),
-                    ),
-                    const SizedBox(height: 10),
-                    OutlinedButton.icon(
-                      onPressed: () async {
-                        await Clipboard.setData(
-                          ClipboardData(text: charge.vaNumber!),
-                        );
-                        if (!mounted) return;
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          const SnackBar(
-                            content:
-                                Text('Nomor Virtual Account berhasil disalin.'),
-                            backgroundColor: AppColors.figmaCoffee,
-                          ),
-                        );
-                      },
-                      icon: const Icon(Icons.copy_rounded, size: 16),
-                      label: const Text('Salin Nomor VA'),
-                    ),
-                    const SizedBox(height: 10),
-                    Text(
-                      charge.isSandbox
-                          ? 'Salin Nomor VA di atas lalu bayar lewat simulator.sandbox.midtrans.com untuk memicu Webhook resmi Midtrans.'
-                          : 'Transfer tepat sebesar ${formatRupiah(charge.grossAmount)}. Status akan otomatis Lunas & invoice langsung dikirim ke email kamu.',
-                      textAlign: TextAlign.center,
-                      style: GoogleFonts.plusJakartaSans(
-                        fontSize: 11.5,
-                        color: const Color(0xFF8C7769),
-                      ),
-                    ),
                   ],
                 ),
               ),

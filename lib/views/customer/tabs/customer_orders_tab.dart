@@ -545,7 +545,7 @@ class _CustomerOrdersTabState extends State<CustomerOrdersTab> {
                   label: FittedBox(
                     fit: BoxFit.scaleDown,
                     child: Text(
-                      'Lihat & Cetak Struk',
+                      'Lihat Receipt',
                       style: GoogleFonts.plusJakartaSans(
                         fontSize: 12,
                         fontWeight: FontWeight.w700,
