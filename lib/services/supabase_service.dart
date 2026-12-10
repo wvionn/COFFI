@@ -257,13 +257,15 @@ class SupabaseService {
   }
 
   bool _isPullingOrders = false;
-  int _ordersMutationEpoch = 0;
+  int? _ordersMutationEpoch;
   Future<List<OrderModel>>? _inFlightOrdersFetch;
-  String _localDailyQueueDateCode = '';
-  int _localDailyQueueLastSeq = 0;
+  String? _localDailyQueueDateCode;
+  int? _localDailyQueueLastSeq;
+
+  int get _currentOrdersMutationEpoch => _ordersMutationEpoch ?? 0;
 
   void _bumpOrdersMutationEpoch() {
-    _ordersMutationEpoch++;
+    _ordersMutationEpoch = _currentOrdersMutationEpoch + 1;
   }
 
   void _startAutoSyncTimer() {
@@ -2213,7 +2215,7 @@ class SupabaseService {
     String? filterCustomerName,
   }) async {
     await _syncStore.ensureLoaded();
-    final startEpoch = _ordersMutationEpoch;
+    final startEpoch = _currentOrdersMutationEpoch;
     if (remoteOrdersOverrideForTest != null) {
       try {
         final remoteOrders = await remoteOrdersOverrideForTest!();
@@ -2517,7 +2519,7 @@ class SupabaseService {
 
         // If a local order/checklist mutation occurred while this fetch was in-flight,
         // avoid emitting a stale snapshot that would bounce tickets or checkmarks back.
-        if (_ordersMutationEpoch != startEpoch) {
+        if (_currentOrdersMutationEpoch != startEpoch) {
           final currentLocal = _collectMergedLocalOrders();
           return currentLocal;
         }
@@ -2580,9 +2582,8 @@ class SupabaseService {
         _localDailyQueueDateCode = dateCode;
         _localDailyQueueLastSeq = 0;
       }
-      final safeQueue = candidateQueue > _localDailyQueueLastSeq
-          ? candidateQueue
-          : _localDailyQueueLastSeq + 1;
+      final prevSeq = _localDailyQueueLastSeq ?? 0;
+      final safeQueue = candidateQueue > prevSeq ? candidateQueue : prevSeq + 1;
       _localDailyQueueLastSeq = safeQueue;
       return (
         queueNumber: safeQueue,

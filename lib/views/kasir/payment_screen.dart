@@ -164,8 +164,11 @@ class _PaymentScreenState extends State<PaymentScreen> {
       );
     } else {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Gagal menyimpan pesanan! Coba lagi.'),
+        SnackBar(
+          content: Text(
+            orderProvider.errorMessage ??
+                'Gagal menyimpan pesanan! Coba lagi.',
+          ),
           backgroundColor: AppColors.berryRed,
         ),
       );
