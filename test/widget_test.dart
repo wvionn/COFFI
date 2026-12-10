@@ -23,6 +23,9 @@ import 'package:coffi/services/local_sync_store.dart';
 import 'package:coffi/services/store_settings_service.dart';
 import 'package:coffi/services/supabase_service.dart';
 import 'package:coffi/views/customer/widgets/customer_bottom_nav.dart';
+import 'package:coffi/views/customer/widgets/customer_favorite_card.dart';
+import 'package:coffi/views/customer/widgets/customer_product_card.dart';
+import 'package:coffi/views/customer/widgets/customer_product_customization_sheet.dart';
 import 'package:coffi/views/customer/widgets/banner.dart';
 import 'package:coffi/views/admin/admin_main_screen.dart';
 import 'package:coffi/views/admin/tabs/admin_settings_tab.dart';
@@ -3363,6 +3366,244 @@ void main() {
         OrderStatuses.completed,
       );
       expect(find.text('Atas Nama: Kak Kak User Baru'), findsNothing);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'CustomerMenuTab + button opens customization modal with quantity stepper, add-ons pricing, and stock cap on 360dp',
+    (WidgetTester tester) async {
+      tester.view.physicalSize = const Size(360 * 3, 780 * 3);
+      tester.view.devicePixelRatio = 3.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      final cart = CartProvider();
+      final menu = MenuProvider();
+      await menu.init();
+
+      await tester.pumpWidget(
+        MultiProvider(
+          providers: [
+            ChangeNotifierProvider(create: (_) => AuthProvider()),
+            ChangeNotifierProvider(create: (_) => TableProvider()),
+            ChangeNotifierProvider.value(value: menu),
+            ChangeNotifierProvider.value(value: cart),
+            ChangeNotifierProvider(create: (_) => OrderProvider()),
+            ChangeNotifierProvider(create: (_) => AdminDashboardProvider()),
+          ],
+          child: MaterialApp(
+            theme: AppTheme.lightTheme,
+            home: const CustomerMainScreen(initialTab: 1),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Tap '+' on first product card in Eksplor Menu -> opens modal instead of adding directly
+      final plusOnCard = find.descendant(
+        of: find.byType(CustomerProductCard).first,
+        matching: find.byIcon(Icons.add_rounded),
+      );
+      await tester.tap(plusOnCard);
+      await tester.pumpAndSettle();
+
+      expect(find.byType(CustomerProductCustomizationSheet), findsOneWidget);
+      expect(cart.totalItemsCount, 0);
+
+      // Select Extra Shot (+Rp 5.000) & increment quantity to 2 -> total updates live
+      final firstProduct = menu.products.where((p) => p.isActive).first;
+      await tester.ensureVisible(find.text('Extra Shot'));
+      await tester.tap(find.text('Extra Shot'));
+      await tester.pump();
+
+      final modalPlus = find.descendant(
+        of: find.byType(CustomerProductCustomizationSheet),
+        matching: find.byIcon(Icons.add_rounded),
+      );
+      final modalMinus = find.descendant(
+        of: find.byType(CustomerProductCustomizationSheet),
+        matching: find.byIcon(Icons.remove_rounded),
+      );
+      await tester.tap(modalPlus);
+      await tester.pump();
+      await tester.tap(modalPlus);
+      await tester.pump();
+      expect(
+        find.descendant(
+          of: find.byType(CustomerProductCustomizationSheet),
+          matching: find.text('3'),
+        ),
+        findsOneWidget,
+      );
+      await tester.tap(modalMinus);
+      await tester.pump();
+      expect(
+        find.descendant(
+          of: find.byType(CustomerProductCustomizationSheet),
+          matching: find.text('2'),
+        ),
+        findsOneWidget,
+      );
+
+      final expectedUnit = firstProduct.price + 5000.0;
+      await tester.tap(find.text('TAMBAH KE KERANJANG'));
+      await tester.pumpAndSettle();
+
+      expect(find.byType(CustomerProductCustomizationSheet), findsNothing);
+      expect(cart.totalItemsCount, 2);
+      expect(cart.items.first.unitPrice, expectedUnit);
+      expect(cart.items.first.quantity, 2);
+      expect(cart.subtotalAmount, expectedUnit * 2);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'CustomerProductCustomizationSheet enforces tracked stock limit, handles out-of-stock state, and keeps food note field usable with keyboard inset',
+    (WidgetTester tester) async {
+      tester.view.physicalSize = const Size(360 * 3, 780 * 3);
+      tester.view.devicePixelRatio = 3.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      final cart = CartProvider();
+      final limitedDrink = ProductModel(
+        id: 'p-limit-1',
+        name: 'Limited Latte',
+        description: 'Stok terbatas',
+        price: 30000,
+        stock: 2,
+        trackStock: true,
+        isActive: true,
+      );
+      final soldOutSnack = ProductModel(
+        id: 'p-sold-1',
+        name: 'Butter Croissant',
+        description: 'Pastry hangat',
+        price: 25000,
+        stock: 0,
+        trackStock: true,
+        isActive: true,
+      );
+
+      await tester.pumpWidget(
+        MultiProvider(
+          providers: [
+            ChangeNotifierProvider(create: (_) => AuthProvider()),
+            ChangeNotifierProvider(create: (_) => TableProvider()),
+            ChangeNotifierProvider(create: (_) => MenuProvider()),
+            ChangeNotifierProvider.value(value: cart),
+            ChangeNotifierProvider(create: (_) => OrderProvider()),
+            ChangeNotifierProvider(create: (_) => AdminDashboardProvider()),
+          ],
+          child: MaterialApp(
+            theme: AppTheme.lightTheme,
+            home: Scaffold(
+              body: Column(
+                children: [
+                  CustomerProductCard(product: limitedDrink),
+                  SizedBox(
+                    height: 272,
+                    child: CustomerFavoriteCard(product: soldOutSnack),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // 1. Out-of-stock favorite card '+' tap stays disabled
+      final soldOutPlus = find.descendant(
+        of: find.byType(CustomerFavoriteCard),
+        matching: find.byIcon(Icons.add_rounded),
+      );
+      await tester.tap(soldOutPlus);
+      await tester.pumpAndSettle();
+      expect(find.byType(CustomerProductCustomizationSheet), findsNothing);
+
+      // 2. Tapping sold-out card opens modal with disabled STOK HABIS CTA
+      await tester.tap(find.text('Butter Croissant'));
+      await tester.pumpAndSettle();
+      expect(find.text('STOK HABIS'), findsOneWidget);
+      expect(find.text('Stok sedang habis'), findsOneWidget);
+      await tester.tap(find.text('STOK HABIS'));
+      await tester.pump();
+      expect(cart.totalItemsCount, 0);
+
+      // Close modal via 'X'
+      await tester.tap(find.byIcon(Icons.close_rounded));
+      await tester.pumpAndSettle();
+      expect(find.byType(CustomerProductCustomizationSheet), findsNothing);
+
+      // 3. Limited stock product caps increment at stock = 2
+      final limitedPlus = find.descendant(
+        of: find.byType(CustomerProductCard),
+        matching: find.byIcon(Icons.add_rounded),
+      );
+      await tester.tap(limitedPlus);
+      await tester.pumpAndSettle();
+      expect(find.text('Stok tersedia: 2'), findsOneWidget);
+
+      final modalPlus = find.descendant(
+        of: find.byType(CustomerProductCustomizationSheet),
+        matching: find.byIcon(Icons.add_rounded),
+      );
+      await tester.tap(modalPlus);
+      await tester.pump();
+      await tester.tap(modalPlus); // Attempt beyond stock=2
+      await tester.pump();
+
+      expect(
+        find.descendant(
+          of: find.byType(CustomerProductCustomizationSheet),
+          matching: find.text('2'),
+        ),
+        findsOneWidget,
+      );
+      expect(find.text('Rp 60.000'), findsOneWidget);
+      await tester.tap(find.text('TAMBAH KE KERANJANG'));
+      await tester.pumpAndSettle();
+      expect(cart.totalItemsCount, 2);
+
+      // 4. Food modal handles keyboard viewInsets without overflow
+      final activeFood = ProductModel(
+        id: 'p-food-1',
+        name: 'Almond Croissant',
+        description: 'Pastry',
+        price: 28000,
+        stock: 5,
+        trackStock: true,
+        isActive: true,
+      );
+      await tester.pumpWidget(
+        MultiProvider(
+          providers: [
+            ChangeNotifierProvider(create: (_) => AuthProvider()),
+            ChangeNotifierProvider(create: (_) => TableProvider()),
+            ChangeNotifierProvider(create: (_) => MenuProvider()),
+            ChangeNotifierProvider.value(value: cart),
+            ChangeNotifierProvider(create: (_) => OrderProvider()),
+            ChangeNotifierProvider(create: (_) => AdminDashboardProvider()),
+          ],
+          child: MaterialApp(
+            theme: AppTheme.lightTheme,
+            home: MediaQuery(
+              data: const MediaQueryData(
+                size: Size(360, 780),
+                viewInsets: EdgeInsets.only(bottom: 260),
+              ),
+              child: Scaffold(
+                body: CustomerProductCustomizationSheet(product: activeFood),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('CATATAN PENYAJIAN (OPSIONAL)'), findsOneWidget);
       expect(tester.takeException(), isNull);
     },
   );

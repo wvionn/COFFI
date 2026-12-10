@@ -13,6 +13,7 @@ import 'package:coffi/views/auth/login_screen.dart';
 import 'package:coffi/views/auth/welcome_screen.dart';
 import 'package:coffi/views/customer/customer_main_screen.dart';
 import 'package:coffi/views/customer/widgets/customer_cart_sheet.dart';
+import 'package:coffi/views/customer/widgets/customer_product_customization_sheet.dart';
 
 Widget createTestApp(
   Widget home, {
@@ -363,7 +364,7 @@ void main() {
     });
 
     testWidgets(
-      'Adding product from Favorite Card updates Cart badge & shows SnackBar',
+      'Tapping + on Favorite Card opens customization modal with quantity selector before adding to cart',
       (tester) async {
         tester.view.physicalSize = const Size(390 * 3, 844 * 3);
         tester.view.devicePixelRatio = 3.0;
@@ -393,9 +394,31 @@ void main() {
         expect(addButtons, findsWidgets);
 
         await tester.tap(addButtons.first);
+        await tester.pumpAndSettle();
+
+        expect(find.byType(CustomerProductCustomizationSheet), findsOneWidget);
+        expect(cart.totalItemsCount, 0);
+
+        final modalAddQty = find.descendant(
+          of: find.byType(CustomerProductCustomizationSheet),
+          matching: find.byIcon(Icons.add_rounded),
+        );
+        await tester.tap(modalAddQty);
         await tester.pump();
 
-        expect(cart.totalItemsCount, 1);
+        expect(
+          find.descendant(
+            of: find.byType(CustomerProductCustomizationSheet),
+            matching: find.text('2'),
+          ),
+          findsOneWidget,
+        );
+
+        await tester.tap(find.text('TAMBAH KE KERANJANG'));
+        await tester.pumpAndSettle();
+
+        expect(find.byType(CustomerProductCustomizationSheet), findsNothing);
+        expect(cart.totalItemsCount, 2);
         expect(
           find.textContaining('ditambahkan ke keranjang.'),
           findsOneWidget,
