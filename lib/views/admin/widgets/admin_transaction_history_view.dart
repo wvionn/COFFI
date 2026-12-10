@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:intl/intl.dart';
+import '../../../core/constants/app_colors.dart';
 import '../../../core/utils/currency_formatter.dart';
 import '../../../models/order_model.dart';
 
@@ -52,7 +53,7 @@ class AdminTransactionHistoryView extends StatelessWidget {
         label: 'SELESAI',
         icon: Icons.check_rounded,
         bg: const Color(0xFFDCFCE7),
-        fg: const Color(0xFF16A34A),
+        fg: const Color(0xFF15803D),
       );
     }
     if (order.isCancelled) {
@@ -60,7 +61,7 @@ class AdminTransactionHistoryView extends StatelessWidget {
         label: 'BATAL',
         icon: Icons.close_rounded,
         bg: const Color(0xFFFEE2E2),
-        fg: const Color(0xFFDC2626),
+        fg: const Color(0xFFB91C1C),
       );
     }
     if (order.isReady) {
@@ -84,7 +85,7 @@ class AdminTransactionHistoryView extends StatelessWidget {
         label: 'DIPROSES',
         icon: Icons.local_fire_department_rounded,
         bg: const Color(0xFFFEF3C7),
-        fg: const Color(0xFFB45309),
+        fg: const Color(0xFF92400E),
       );
     }
     if (order.isWaitingValidation) {
@@ -92,15 +93,54 @@ class AdminTransactionHistoryView extends StatelessWidget {
         label: 'VALIDASI',
         icon: Icons.hourglass_top_rounded,
         bg: const Color(0xFFFEF3C7),
-        fg: const Color(0xFFB45309),
+        fg: const Color(0xFF92400E),
       );
     }
     return (
       label: 'PENDING',
       icon: Icons.schedule_rounded,
       bg: const Color(0xFFFEF3C7),
-      fg: const Color(0xFFB45309),
+      fg: const Color(0xFF92400E),
     );
+  }
+
+  List<Widget> _buildResponsiveOrderRows(
+    List<OrderModel> visibleOrders,
+    DateFormat timeFormat,
+    int columns,
+  ) {
+    if (columns <= 1) {
+      return visibleOrders
+          .map((order) => _buildTransactionCard(order, timeFormat))
+          .toList();
+    }
+
+    final rows = <Widget>[];
+    for (int i = 0; i < visibleOrders.length; i += columns) {
+      final rowItems = <Widget>[];
+      for (int c = 0; c < columns; c++) {
+        if (c > 0) {
+          rowItems.add(const SizedBox(width: 14));
+        }
+        final idx = i + c;
+        if (idx < visibleOrders.length) {
+          rowItems.add(
+            Expanded(
+              child: _buildTransactionCard(visibleOrders[idx], timeFormat),
+            ),
+          );
+        } else {
+          rowItems.add(const Expanded(child: SizedBox.shrink()));
+        }
+      }
+      rows.add(
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: rowItems,
+        ),
+      );
+    }
+    return rows;
   }
 
   @override
@@ -108,159 +148,213 @@ class AdminTransactionHistoryView extends StatelessWidget {
     final visibleOrders = orders.take(visibleLimit).toList();
     final hasMore = orders.length > visibleLimit;
     final timeFormat = DateFormat('HH:mm');
+    final textScale = MediaQuery.textScalerOf(context).scale(1.0);
+    final bottomInset = MediaQuery.paddingOf(context).bottom;
 
-    return RefreshIndicator(
-      color: const Color(0xFF4A2E21),
-      onRefresh: onRefresh,
-      child: ListView(
-        physics: const AlwaysScrollableScrollPhysics(),
-        padding: const EdgeInsets.fromLTRB(16, 16, 16, 28),
-        children: [
-          // 2 KPI Summary Cards: TOTAL ORDER & OMZET
-          Row(
-            children: [
-              Expanded(
-                child: _buildKpiCard(
-                  icon: Icons.receipt_long_rounded,
-                  iconBg: const Color(0xFFF5EFE9),
-                  iconColor: const Color(0xFF4A2E21),
-                  label: 'TOTAL ORDER',
-                  value: '${orders.length}',
-                  valueColor: const Color(0xFF2B1B12),
-                ),
-              ),
-              const SizedBox(width: 14),
-              Expanded(
-                child: _buildKpiCard(
-                  icon: Icons.shopping_bag_rounded,
-                  iconBg: const Color(0xFFECFDF5),
-                  iconColor: const Color(0xFF16A34A),
-                  label: 'OMZET',
-                  value: _formatCompactOmzet(totalOmset),
-                  valueColor: const Color(0xFF16A34A),
-                ),
-              ),
-            ],
-          ),
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final width = constraints.maxWidth;
+        final isDesktop = width > 1024;
+        final isTablet = width >= 600 && width <= 1024;
+        final horizontalPad = isDesktop ? 32.0 : (isTablet ? 24.0 : 16.0);
+        final columns = isDesktop ? 3 : (isTablet ? 2 : 1);
+        final stackKpi = width < 340 || (width < 420 && textScale > 1.35);
 
-          const SizedBox(height: 18),
+        final totalOrderCard = _buildKpiCard(
+          icon: Icons.receipt_long_rounded,
+          iconBg: const Color(0xFFF5EFE9),
+          iconColor: const Color(0xFF4A2E21),
+          label: 'TOTAL ORDER',
+          value: '${orders.length}',
+          valueColor: const Color(0xFF2B1B12),
+        );
+        final omzetCard = _buildKpiCard(
+          icon: Icons.shopping_bag_rounded,
+          iconBg: const Color(0xFFECFDF5),
+          iconColor: const Color(0xFF15803D),
+          label: 'OMZET',
+          value: _formatCompactOmzet(totalOmset),
+          valueColor: const Color(0xFF15803D),
+        );
 
-          // Section Header: AKTIVITAS TERBARU + Terakhir update
-          Row(
-            children: [
-              Expanded(
-                child: Text(
-                  'AKTIVITAS TERBARU',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: GoogleFonts.plusJakartaSans(
-                    fontSize: 12,
-                    fontWeight: FontWeight.w800,
-                    letterSpacing: 0.8,
-                    color: const Color(0xFF9C7F6C),
-                  ),
-                ),
-              ),
-              const SizedBox(width: 8),
-              Text(
-                'Terakhir update $lastUpdateTime',
-                style: GoogleFonts.plusJakartaSans(
-                  fontSize: 11.5,
-                  fontWeight: FontWeight.w600,
-                  color: const Color(0xFFA68B7B),
-                ),
-              ),
-            ],
-          ),
-
-          const SizedBox(height: 12),
-
-          if (visibleOrders.isEmpty)
-            Container(
-              padding: const EdgeInsets.symmetric(vertical: 42, horizontal: 20),
-              decoration: BoxDecoration(
-                color: Colors.white,
-                borderRadius: BorderRadius.circular(20),
-                border: Border.all(color: const Color(0xFFF1E8DF)),
-              ),
-              child: Column(
-                children: [
-                  Container(
-                    width: 56,
-                    height: 56,
-                    decoration: BoxDecoration(
-                      color: const Color(0xFFFAF6F0),
-                      borderRadius: BorderRadius.circular(18),
-                    ),
-                    child: const Icon(
-                      Icons.receipt_long_outlined,
-                      size: 28,
-                      color: Color(0xFFA68B7B),
-                    ),
-                  ),
-                  const SizedBox(height: 12),
-                  Text(
-                    'Belum ada transaksi ditemukan',
-                    style: GoogleFonts.plusJakartaSans(
-                      fontSize: 14.5,
-                      fontWeight: FontWeight.w800,
-                      color: const Color(0xFF4A2E21),
-                    ),
-                  ),
-                  const SizedBox(height: 4),
-                  Text(
-                    'Coba ubah rentang periode atau kata kunci pencarian.',
-                    textAlign: TextAlign.center,
-                    style: GoogleFonts.plusJakartaSans(
-                      fontSize: 12,
-                      color: const Color(0xFF9C7F6C),
-                    ),
-                  ),
-                ],
-              ),
-            )
-          else ...[
-            ...visibleOrders.map(
-              (order) => _buildTransactionCard(order, timeFormat),
+        return RefreshIndicator(
+          color: const Color(0xFF4A2E21),
+          onRefresh: onRefresh,
+          child: ListView(
+            physics: const AlwaysScrollableScrollPhysics(),
+            padding: EdgeInsets.fromLTRB(
+              horizontalPad,
+              16,
+              horizontalPad,
+              28 + bottomInset,
             ),
-            const SizedBox(height: 4),
-            Material(
-              color: Colors.white,
-              borderRadius: BorderRadius.circular(18),
-              child: InkWell(
-                borderRadius: BorderRadius.circular(18),
-                onTap: onLoadMore,
-                child: Container(
-                  width: double.infinity,
-                  padding: const EdgeInsets.symmetric(vertical: 15),
-                  decoration: BoxDecoration(
-                    borderRadius: BorderRadius.circular(18),
-                    border: Border.all(color: const Color(0xFFEFE5DB)),
-                    boxShadow: const [
-                      BoxShadow(
-                        color: Color(0x0A38220F),
-                        blurRadius: 12,
-                        offset: Offset(0, 4),
+            children: [
+              Center(
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 1140),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      // 2 KPI Summary Cards: TOTAL ORDER & OMZET
+                      if (stackKpi) ...[
+                        totalOrderCard,
+                        const SizedBox(height: 12),
+                        omzetCard,
+                      ] else
+                        Row(
+                          children: [
+                            Expanded(child: totalOrderCard),
+                            const SizedBox(width: 14),
+                            Expanded(child: omzetCard),
+                          ],
+                        ),
+
+                      const SizedBox(height: 18),
+
+                      // Section Header: AKTIVITAS TERBARU + Terakhir update
+                      Wrap(
+                        alignment: WrapAlignment.spaceBetween,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        spacing: 8,
+                        runSpacing: 4,
+                        children: [
+                          Text(
+                            'AKTIVITAS TERBARU',
+                            style: GoogleFonts.plusJakartaSans(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w800,
+                              letterSpacing: 0.8,
+                              color: AppColors.textSecondary,
+                            ),
+                          ),
+                          Text(
+                            'Terakhir update $lastUpdateTime',
+                            style: GoogleFonts.plusJakartaSans(
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.w600,
+                              color: AppColors.textMuted,
+                            ),
+                          ),
+                        ],
                       ),
+
+                      const SizedBox(height: 12),
+
+                      if (visibleOrders.isEmpty)
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            vertical: 42,
+                            horizontal: 20,
+                          ),
+                          decoration: BoxDecoration(
+                            color: Colors.white,
+                            borderRadius: BorderRadius.circular(20),
+                            border: Border.all(color: const Color(0xFFF1E8DF)),
+                          ),
+                          child: Column(
+                            children: [
+                              Container(
+                                width: 56,
+                                height: 56,
+                                decoration: BoxDecoration(
+                                  color: const Color(0xFFFAF6F0),
+                                  borderRadius: BorderRadius.circular(18),
+                                ),
+                                child: const Icon(
+                                  Icons.receipt_long_outlined,
+                                  size: 28,
+                                  color: AppColors.textMuted,
+                                ),
+                              ),
+                              const SizedBox(height: 12),
+                              Text(
+                                'Belum ada transaksi ditemukan',
+                                textAlign: TextAlign.center,
+                                style: GoogleFonts.plusJakartaSans(
+                                  fontSize: 14.5,
+                                  fontWeight: FontWeight.w800,
+                                  color: const Color(0xFF4A2E21),
+                                ),
+                              ),
+                              const SizedBox(height: 4),
+                              Text(
+                                'Coba ubah rentang periode atau kata kunci pencarian.',
+                                textAlign: TextAlign.center,
+                                style: GoogleFonts.plusJakartaSans(
+                                  fontSize: 12,
+                                  color: AppColors.textSecondary,
+                                ),
+                              ),
+                            ],
+                          ),
+                        )
+                      else ...[
+                        ..._buildResponsiveOrderRows(
+                          visibleOrders,
+                          timeFormat,
+                          columns,
+                        ),
+                        const SizedBox(height: 4),
+                        Semantics(
+                          button: true,
+                          label: hasMore
+                              ? 'Muat Lebih Banyak (${orders.length - visibleOrders.length} lagi)'
+                              : 'Muat Lebih Banyak',
+                          child: Material(
+                            color: Colors.white,
+                            borderRadius: BorderRadius.circular(18),
+                            child: InkWell(
+                              borderRadius: BorderRadius.circular(18),
+                              onTap: onLoadMore,
+                              child: ConstrainedBox(
+                                constraints: const BoxConstraints(
+                                  minHeight: 48,
+                                ),
+                                child: Container(
+                                  width: double.infinity,
+                                  alignment: Alignment.center,
+                                  padding: const EdgeInsets.symmetric(
+                                    vertical: 15,
+                                    horizontal: 16,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    borderRadius: BorderRadius.circular(18),
+                                    border: Border.all(
+                                      color: const Color(0xFFEFE5DB),
+                                    ),
+                                    boxShadow: const [
+                                      BoxShadow(
+                                        color: Color(0x0A38220F),
+                                        blurRadius: 12,
+                                        offset: Offset(0, 4),
+                                      ),
+                                    ],
+                                  ),
+                                  child: Text(
+                                    hasMore
+                                        ? 'Muat Lebih Banyak (${orders.length - visibleOrders.length} lagi)'
+                                        : 'Muat Lebih Banyak',
+                                    textAlign: TextAlign.center,
+                                    style: GoogleFonts.plusJakartaSans(
+                                      fontSize: 13.5,
+                                      fontWeight: FontWeight.w700,
+                                      color: const Color(0xFF4A2E21),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
                     ],
                   ),
-                  child: Text(
-                    hasMore
-                        ? 'Muat Lebih Banyak (${orders.length - visibleOrders.length} lagi)'
-                        : 'Muat Lebih Banyak',
-                    textAlign: TextAlign.center,
-                    style: GoogleFonts.plusJakartaSans(
-                      fontSize: 13.5,
-                      fontWeight: FontWeight.w700,
-                      color: const Color(0xFF4A2E21),
-                    ),
-                  ),
                 ),
               ),
-            ),
-          ],
-        ],
-      ),
+            ],
+          ),
+        );
+      },
     );
   }
 
@@ -310,7 +404,7 @@ class AdminTransactionHistoryView extends StatelessWidget {
                     fontSize: 10,
                     fontWeight: FontWeight.w700,
                     letterSpacing: 0.6,
-                    color: const Color(0xFF9C7F6C),
+                    color: AppColors.textSecondary,
                   ),
                 ),
                 const SizedBox(height: 2),
@@ -420,60 +514,76 @@ class AdminTransactionHistoryView extends StatelessWidget {
                             style: GoogleFonts.plusJakartaSans(
                               fontSize: 12,
                               fontWeight: FontWeight.w600,
-                              color: const Color(0xFF9C7F6C),
+                              color: AppColors.textSecondary,
                             ),
                           ),
                         ],
                       ),
                     ),
                     const SizedBox(width: 8),
-                    Column(
-                      crossAxisAlignment: CrossAxisAlignment.end,
-                      children: [
-                        Text(
-                          CurrencyFormatter.format(order.totalAmount),
-                          style: GoogleFonts.plusJakartaSans(
-                            fontSize: 15,
-                            fontWeight: FontWeight.w800,
-                            color: isCancelled
-                                ? const Color(0xFF7D695E)
-                                : const Color(0xFF2B1B12),
-                            decoration: isCancelled
-                                ? TextDecoration.lineThrough
-                                : TextDecoration.none,
-                            decorationColor: const Color(0xFF7D695E),
-                          ),
-                        ),
-                        const SizedBox(height: 5),
-                        Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 8,
-                            vertical: 3,
-                          ),
-                          decoration: BoxDecoration(
-                            color: status.bg,
-                            borderRadius: BorderRadius.circular(20),
-                          ),
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              if (status.icon != null) ...[
-                                Icon(status.icon, size: 11, color: status.fg),
-                                const SizedBox(width: 3),
-                              ],
-                              Text(
-                                status.label,
-                                style: GoogleFonts.plusJakartaSans(
-                                  fontSize: 9.5,
-                                  fontWeight: FontWeight.w800,
-                                  letterSpacing: 0.3,
-                                  color: status.fg,
-                                ),
+                    Flexible(
+                      flex: 0,
+                      child: ConstrainedBox(
+                        constraints: const BoxConstraints(maxWidth: 144),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.end,
+                          children: [
+                            Text(
+                              CurrencyFormatter.format(order.totalAmount),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: GoogleFonts.plusJakartaSans(
+                                fontSize: 15,
+                                fontWeight: FontWeight.w800,
+                                color: isCancelled
+                                    ? const Color(0xFF7D695E)
+                                    : const Color(0xFF2B1B12),
+                                decoration: isCancelled
+                                    ? TextDecoration.lineThrough
+                                    : TextDecoration.none,
+                                decorationColor: const Color(0xFF7D695E),
                               ),
-                            ],
-                          ),
+                            ),
+                            const SizedBox(height: 5),
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 8,
+                                vertical: 3,
+                              ),
+                              decoration: BoxDecoration(
+                                color: status.bg,
+                                borderRadius: BorderRadius.circular(20),
+                              ),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  if (status.icon != null) ...[
+                                    Icon(
+                                      status.icon,
+                                      size: 11,
+                                      color: status.fg,
+                                    ),
+                                    const SizedBox(width: 3),
+                                  ],
+                                  Flexible(
+                                    child: Text(
+                                      status.label,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: GoogleFonts.plusJakartaSans(
+                                        fontSize: 9.5,
+                                        fontWeight: FontWeight.w800,
+                                        letterSpacing: 0.3,
+                                        color: status.fg,
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ],
                         ),
-                      ],
+                      ),
                     ),
                   ],
                 ),
@@ -495,7 +605,7 @@ class AdminTransactionHistoryView extends StatelessWidget {
                         style: GoogleFonts.plusJakartaSans(
                           fontSize: 12,
                           fontWeight: FontWeight.w500,
-                          color: const Color(0xFFA68B7B),
+                          color: AppColors.textMuted,
                         ),
                       ),
                     ),

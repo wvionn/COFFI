@@ -30,6 +30,10 @@ class OrderModel {
   final List<OrderItemModel> items;
   final String?
   paymentMethod; // 'cash', 'qris', 'transfer', 'cashless' (resolved from payments table)
+  final String? paymentStatus; // 'pending', 'paid', 'failed', 'refunded'
+  final String? midtransOrderId;
+  final String? paymentReference;
+  final DateTime? paidAt;
   final int isSynced; // 0 = pending local sync, 1 = synced with Supabase
 
   OrderModel({
@@ -58,6 +62,10 @@ class OrderModel {
     this.updatedAt,
     this.items = const [],
     this.paymentMethod,
+    this.paymentStatus,
+    this.midtransOrderId,
+    this.paymentReference,
+    this.paidAt,
     this.isSynced = 1,
   });
 
@@ -130,6 +138,27 @@ class OrderModel {
   bool get isCashPayment => resolvedPaymentMethod == 'cash';
   bool get isQrisOrDigitalPayment => !isCashPayment;
 
+  String get normalizedPaymentStatus {
+    final raw = (paymentStatus ?? '').trim().toLowerCase();
+    if (raw.isNotEmpty) return raw;
+    if (!isWaitingValidation && !isCancelled) return 'paid';
+    return 'pending';
+  }
+
+  bool get isPaymentPaid => normalizedPaymentStatus == 'paid';
+  bool get isPaymentFailed =>
+      normalizedPaymentStatus == 'failed' ||
+      normalizedPaymentStatus == 'refunded';
+  bool get isPaymentPending => !isPaymentPaid && !isPaymentFailed;
+
+  String? get effectivePaymentReference {
+    final mt = (midtransOrderId ?? '').trim();
+    if (mt.isNotEmpty) return mt;
+    final ref = (paymentReference ?? '').trim();
+    if (ref.isNotEmpty) return ref;
+    return null;
+  }
+
   String get paymentMethodLabel {
     switch (resolvedPaymentMethod) {
       case 'qris':
@@ -183,6 +212,10 @@ class OrderModel {
     Map<String, dynamic> map, {
     List<OrderItemModel>? items,
     String? paymentMethod,
+    String? paymentStatus,
+    String? midtransOrderId,
+    String? paymentReference,
+    DateTime? paidAt,
   }) {
     final rawSynced = map['is_synced'];
     final synced = rawSynced == null
@@ -240,6 +273,15 @@ class OrderModel {
           : null,
       items: embeddedItems,
       paymentMethod: paymentMethod ?? map['payment_method']?.toString(),
+      paymentStatus: paymentStatus ?? map['payment_status']?.toString(),
+      midtransOrderId: midtransOrderId ?? map['midtrans_order_id']?.toString(),
+      paymentReference:
+          paymentReference ?? map['payment_reference']?.toString(),
+      paidAt:
+          paidAt ??
+          (map['paid_at'] != null
+              ? parseTimestampToLocal(map['paid_at'])
+              : null),
       isSynced: synced,
     );
   }
@@ -276,6 +318,10 @@ class OrderModel {
       'tax_rate': taxRate,
       'tax_label': taxLabel,
       'payment_method': paymentMethod,
+      'payment_status': paymentStatus,
+      'midtrans_order_id': midtransOrderId,
+      'payment_reference': paymentReference,
+      if (paidAt != null) 'paid_at': paidAt!.toUtc().toIso8601String(),
       'queue_number': queueNumber,
       'items': items.map((i) => i.toLocalMap()).toList(),
       'is_synced': isSynced,
@@ -308,6 +354,10 @@ class OrderModel {
     DateTime? updatedAt,
     List<OrderItemModel>? items,
     String? paymentMethod,
+    String? paymentStatus,
+    String? midtransOrderId,
+    String? paymentReference,
+    DateTime? paidAt,
     int? isSynced,
   }) {
     return OrderModel(
@@ -336,6 +386,10 @@ class OrderModel {
       updatedAt: updatedAt ?? this.updatedAt,
       items: items ?? this.items,
       paymentMethod: paymentMethod ?? this.paymentMethod,
+      paymentStatus: paymentStatus ?? this.paymentStatus,
+      midtransOrderId: midtransOrderId ?? this.midtransOrderId,
+      paymentReference: paymentReference ?? this.paymentReference,
+      paidAt: paidAt ?? this.paidAt,
       isSynced: isSynced ?? this.isSynced,
     );
   }

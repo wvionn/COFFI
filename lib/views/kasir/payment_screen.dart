@@ -1,11 +1,13 @@
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:provider/provider.dart';
+import 'package:qr_flutter/qr_flutter.dart';
 import '../../core/constants/app_colors.dart';
 import '../../core/utils/currency_formatter.dart';
 import '../../providers/auth_provider.dart';
 import '../../providers/cart_provider.dart';
 import '../../providers/order_provider.dart';
+import '../../services/store_settings_service.dart';
 import 'widgets/receipt_dialog.dart';
 
 class PaymentScreen extends StatefulWidget {
@@ -26,7 +28,7 @@ class _PaymentScreenState extends State<PaymentScreen> {
   void initState() {
     super.initState();
     final cart = context.read<CartProvider>();
-    _amountPaid = cart.totalAmount;
+    _amountPaid = cart.totalAmount.roundToDouble();
     _cashController.text = _amountPaid > 0
         ? CurrencyFormatter.formatNumber(_amountPaid)
         : '';
@@ -91,8 +93,12 @@ class _PaymentScreenState extends State<PaymentScreen> {
     AuthProvider auth,
     OrderProvider orderProvider,
   ) async {
-    final totalBill = cart.totalAmount;
-    final changeAmount = (_amountPaid - totalBill).clamp(0.0, 999999999.0);
+    final totalBill = cart.totalAmount.roundToDouble();
+    final changeAmount =
+        (_amountPaid.roundToDouble() - totalBill).clamp(0.0, 999999999.0);
+    final submittedRef = _selectedMethod == 'transfer'
+        ? _refNumberController.text.trim()
+        : null;
 
     setState(() => _isProcessing = true);
 
@@ -110,6 +116,10 @@ class _PaymentScreenState extends State<PaymentScreen> {
       paymentMethod: _selectedMethod,
       amountPaid: _selectedMethod == 'cash' ? _amountPaid : totalBill,
       changeAmount: _selectedMethod == 'cash' ? changeAmount : 0.0,
+      referenceNumber:
+          (submittedRef != null && submittedRef.isNotEmpty)
+              ? submittedRef
+              : null,
       generalNotes: cart.generalNotes,
     );
 
@@ -119,6 +129,7 @@ class _PaymentScreenState extends State<PaymentScreen> {
     if (order != null) {
       final paidAmount = _selectedMethod == 'cash' ? _amountPaid : totalBill;
       final receiptChange = _selectedMethod == 'cash' ? changeAmount : 0.0;
+      final paymentNavigator = Navigator.of(context);
 
       // Clear cart immediately upon confirmed payment so navigating back
       // from the receipt via any path never leaves paid items in the cart.
@@ -126,6 +137,7 @@ class _PaymentScreenState extends State<PaymentScreen> {
       setState(() {
         _amountPaid = 0;
         _cashController.clear();
+        _refNumberController.clear();
       });
 
       showDialog<void>(
@@ -136,10 +148,14 @@ class _PaymentScreenState extends State<PaymentScreen> {
           paymentMethod: _selectedMethod,
           amountPaid: paidAmount,
           changeAmount: receiptChange,
+          referenceNumber: submittedRef,
           onNewTransaction: () {
-            if (context.mounted) {
-              Navigator.popUntil(context, (route) => route.isFirst);
+            if (paymentNavigator.canPop()) {
+              paymentNavigator.pop();
             }
+            paymentNavigator.popUntil(
+              (route) => route.settings.name != '/kasir-cart',
+            );
           },
         ),
       );
@@ -159,10 +175,11 @@ class _PaymentScreenState extends State<PaymentScreen> {
     final auth = context.watch<AuthProvider>();
     final orderProvider = context.watch<OrderProvider>();
 
-    final totalBill = cart.totalAmount;
-    final changeAmount = (_amountPaid - totalBill).clamp(0.0, 999999999.0);
+    final totalBill = cart.totalAmount.roundToDouble();
+    final changeAmount =
+        (_amountPaid.roundToDouble() - totalBill).clamp(0.0, 999999999.0);
     final isCashSufficient =
-        _selectedMethod != 'cash' || _amountPaid >= totalBill;
+        _selectedMethod != 'cash' || _amountPaid.roundToDouble() >= totalBill;
 
     return Scaffold(
       resizeToAvoidBottomInset: true,
@@ -511,7 +528,9 @@ class _CashPaymentSection extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final isEnough = amountPaid >= totalBill;
+    final roundedBill = totalBill.roundToDouble();
+    final roundedPaid = amountPaid.roundToDouble();
+    final isEnough = roundedPaid >= roundedBill;
 
     return Container(
       padding: const EdgeInsets.all(16),
@@ -623,7 +642,7 @@ class _CashPaymentSection extends StatelessWidget {
           if (!isEnough) ...[
             const SizedBox(height: 4),
             Text(
-              'Uang tunai kurang sebesar ${CurrencyFormatter.format(totalBill - amountPaid)}',
+              'Uang tunai kurang sebesar ${CurrencyFormatter.format(roundedBill - roundedPaid)}',
               style: GoogleFonts.plusJakartaSans(
                 fontSize: 11.5,
                 fontWeight: FontWeight.w600,
@@ -696,31 +715,18 @@ class _QrisPaymentSection extends StatelessWidget {
           ),
           const SizedBox(height: 12),
           Container(
-            width: 164,
-            height: 164,
+            padding: const EdgeInsets.all(10),
             decoration: BoxDecoration(
               color: Colors.white,
               borderRadius: BorderRadius.circular(16),
               border: Border.all(color: AppColors.borderSubtle, width: 2),
             ),
-            child: Stack(
-              alignment: Alignment.center,
-              children: [
-                const Icon(
-                  Icons.qr_code_2_rounded,
-                  size: 146,
-                  color: AppColors.espressoDark,
-                ),
-                Container(
-                  padding: const EdgeInsets.all(4),
-                  color: Colors.white,
-                  child: const Icon(
-                    Icons.coffee_rounded,
-                    size: 22,
-                    color: AppColors.roastedCoffee,
-                  ),
-                ),
-              ],
+            child: QrImageView(
+              data:
+                  'COFFI-POS|${StoreSettingsService.instance.outletName.toUpperCase()}|AMT:${totalBill.round()}',
+              version: QrVersions.auto,
+              size: 152,
+              backgroundColor: Colors.white,
             ),
           ),
           const SizedBox(height: 10),

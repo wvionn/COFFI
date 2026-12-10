@@ -304,6 +304,59 @@ class _CustomerOrdersTabState extends State<CustomerOrdersTab> {
             ],
           ),
 
+          if (order.isWaitingValidation) ...[
+            const SizedBox(height: 10),
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+              decoration: BoxDecoration(
+                color: order.isPaymentPaid
+                    ? const Color(0xFFECFDF5)
+                    : const Color(0xFFFFFBEB),
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(
+                  color: order.isPaymentPaid
+                      ? const Color(0xFFA7F3D0)
+                      : const Color(0xFFFDE68A),
+                ),
+              ),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Icon(
+                    order.isPaymentPaid
+                        ? Icons.verified_user_rounded
+                        : (order.isCashPayment
+                              ? Icons.payments_outlined
+                              : Icons.info_outline_rounded),
+                    size: 17,
+                    color: order.isPaymentPaid
+                        ? const Color(0xFF065F46)
+                        : const Color(0xFF92400E),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      order.isPaymentPaid
+                          ? 'Pembayaran sudah diterima. Menunggu validasi kasir sebelum pesanan diproses dapur.'
+                          : (order.isCashPayment
+                                ? 'Silakan bayar tunai di kasir agar pesanan divalidasi dan segera diproses.'
+                                : 'Selesaikan pembayaran agar kasir dapat memvalidasi dan memproses pesanan kamu.'),
+                      style: GoogleFonts.plusJakartaSans(
+                        fontSize: 11.5,
+                        height: 1.4,
+                        fontWeight: FontWeight.w700,
+                        color: order.isPaymentPaid
+                            ? const Color(0xFF065F46)
+                            : const Color(0xFF92400E),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+
           if (order.isReady) ...[
             const SizedBox(height: 10),
             Container(
@@ -337,7 +390,7 @@ class _CustomerOrdersTabState extends State<CustomerOrdersTab> {
                   const SizedBox(width: 10),
                   Expanded(
                     child: Text(
-                      'Nomor Antrean ${order.displayQueueNumber} — Silakan ambil pesanan di counter',
+                      'Nomor Antrean ${order.displayQueueNumber} - Silakan ambil pesanan di counter',
                       style: GoogleFonts.plusJakartaSans(
                         fontSize: 12.5,
                         fontWeight: FontWeight.w800,
@@ -447,7 +500,9 @@ class _CustomerOrdersTabState extends State<CustomerOrdersTab> {
           // Receipt Print / Resume Payment Actions
           Row(
             children: [
-              if (order.isWaitingValidation && order.isQrisOrDigitalPayment) ...[
+              if (order.isWaitingValidation &&
+                  order.isQrisOrDigitalPayment &&
+                  !order.isPaymentPaid) ...[
                 Expanded(
                   child: ElevatedButton.icon(
                     style: ElevatedButton.styleFrom(
@@ -515,9 +570,11 @@ class _CustomerOrdersTabState extends State<CustomerOrdersTab> {
         await MidtransPaymentService.instance.fetchPaymentRow(order.id);
     if (!context.mounted) return;
 
-    final isPaid = payRow != null
-        ? payRow['payment_status']?.toString().toLowerCase() == 'paid'
-        : (!order.isWaitingValidation && !order.isCancelled);
+    final isPaid =
+        order.isPaymentPaid ||
+        (payRow != null
+            ? payRow['payment_status']?.toString().toLowerCase() == 'paid'
+            : (!order.isWaitingValidation && !order.isCancelled));
     final email = order.customerEmail ?? auth.currentProfile?.email;
     final ref = payRow?['midtrans_order_id']?.toString() ??
         payRow?['reference_number']?.toString();
@@ -638,11 +695,23 @@ class _CustomerOrdersTabState extends State<CustomerOrdersTab> {
     final normalized = OrderStatuses.normalize(order.status);
     switch (normalized) {
       case OrderStatuses.waitingValidation:
-      case OrderStatuses.pending:
+        if (order.isPaymentPaid) {
+          return const _OrderStatusBadge(
+            label: 'Menunggu Validasi Kasir',
+            color: Color(0xFF047857),
+            icon: Icons.verified_user_outlined,
+          );
+        }
         return const _OrderStatusBadge(
-          label: 'Menunggu Validasi',
+          label: 'Menunggu Pembayaran',
           color: AppColors.amberOrange,
           icon: Icons.schedule,
+        );
+      case OrderStatuses.pending:
+        return const _OrderStatusBadge(
+          label: 'Diterima • Antre Dapur',
+          color: AppColors.figmaCoffee,
+          icon: Icons.receipt_long_rounded,
         );
       case OrderStatuses.processing:
         return const _OrderStatusBadge(

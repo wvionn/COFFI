@@ -43,7 +43,7 @@ class StoreSettingsService extends ChangeNotifier {
 
   double calculateTax(double subtotal) {
     if (!_isTaxEnabled || _taxRate <= 0 || subtotal <= 0) return 0.0;
-    return subtotal * (_taxRate / 100.0);
+    return (subtotal * (_taxRate / 100.0)).roundToDouble();
   }
 
   bool get _isFlutterTest =>

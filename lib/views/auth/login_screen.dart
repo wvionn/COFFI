@@ -111,6 +111,7 @@ class _LoginScreenState extends State<LoginScreen> {
   @override
   Widget build(BuildContext context) {
     final auth = context.watch<AuthProvider>();
+    final keyboardInset = MediaQuery.viewInsetsOf(context).bottom;
 
     return Scaffold(
       backgroundColor: AppColors.figmaCreamBg,
@@ -120,270 +121,390 @@ class _LoginScreenState extends State<LoginScreen> {
           statusBarIconBrightness: Brightness.dark,
         ),
         child: SafeArea(
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 16),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                // Top Navigation: Back Button & Quick Demo Toggle
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    Material(
-                      color: AppColors.figmaSoftCream,
-                      borderRadius: BorderRadius.circular(14),
-                      child: InkWell(
-                        borderRadius: BorderRadius.circular(14),
-                        onTap: _handleBack,
-                        child: Container(
-                          width: 44,
-                          height: 44,
-                          alignment: Alignment.center,
-                          child: const Icon(
-                            Icons.chevron_left_rounded,
-                            color: AppColors.figmaCoffee,
-                            size: 26,
-                          ),
-                        ),
-                      ),
-                    ),
-                    TextButton.icon(
-                      onPressed: () {
-                        setState(() {
-                          _showDemoAccounts = !_showDemoAccounts;
-                        });
-                      },
-                      style: TextButton.styleFrom(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 10,
-                          vertical: 6,
-                        ),
-                        backgroundColor: AppColors.figmaSoftCream,
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(12),
-                        ),
-                      ),
-                      icon: Icon(
-                        _showDemoAccounts
-                            ? Icons.expand_less_rounded
-                            : Icons.touch_app_rounded,
-                        size: 16,
-                        color: AppColors.figmaCoffee,
-                      ),
-                      label: Text(
-                        'Demo Akun',
-                        style: GoogleFonts.plusJakartaSans(
-                          fontSize: 12,
-                          fontWeight: FontWeight.w700,
-                          color: AppColors.figmaCoffee,
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              final width = constraints.maxWidth;
+              final double contentMaxWidth;
+              final double horizontalPadding;
+              final double verticalPadding;
+              if (width < 600) {
+                contentMaxWidth = double.infinity;
+                horizontalPadding = width < 360 ? 18.0 : 24.0;
+                verticalPadding = 16.0;
+              } else if (width <= 1024) {
+                contentMaxWidth = 460.0;
+                horizontalPadding = 32.0;
+                verticalPadding = 24.0;
+              } else {
+                contentMaxWidth = 480.0;
+                horizontalPadding = 40.0;
+                verticalPadding = 32.0;
+              }
 
-                // Collapsible Demo Account Bar
-                if (_showDemoAccounts) ...[
-                  const SizedBox(height: 12),
-                  Container(
-                    padding: const EdgeInsets.all(12),
-                    decoration: BoxDecoration(
-                      color: Colors.white,
-                      borderRadius: BorderRadius.circular(16),
-                      border: Border.all(color: const Color(0xFFEADBCE)),
-                    ),
+              return SingleChildScrollView(
+                keyboardDismissBehavior:
+                    ScrollViewKeyboardDismissBehavior.onDrag,
+                padding: EdgeInsets.fromLTRB(
+                  horizontalPadding,
+                  verticalPadding,
+                  horizontalPadding,
+                  verticalPadding + (keyboardInset > 0 ? 24.0 : 0.0),
+                ),
+                child: Center(
+                  child: ConstrainedBox(
+                    constraints: BoxConstraints(maxWidth: contentMaxWidth),
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text(
-                          'PILIH AKUN ROLE DEMO (OTOMATIS LOGIN):',
-                          style: GoogleFonts.plusJakartaSans(
-                            fontSize: 10,
-                            fontWeight: FontWeight.w800,
-                            letterSpacing: 0.5,
-                            color: AppColors.figmaHazelnut,
-                          ),
-                        ),
-                        const SizedBox(height: 8),
-                        Wrap(
-                          spacing: 8,
-                          runSpacing: 8,
+                        // Top Navigation: Back Button & Quick Demo Toggle
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
                           children: [
-                            _buildQuickRoleChip('👑 Admin', 'admin@coffi.com'),
-                            _buildQuickRoleChip('💼 Kasir', 'kasir@coffi.com'),
-                            _buildQuickRoleChip('🍳 Dapur', 'dapur@coffi.com'),
-                            _buildQuickRoleChip('👤 Pelanggan', 'user@coffi.com'),
+                            Semantics(
+                              button: true,
+                              label: 'Kembali',
+                              child: Tooltip(
+                                message: 'Kembali',
+                                child: Material(
+                                  color: AppColors.figmaSoftCream,
+                                  borderRadius: BorderRadius.circular(14),
+                                  child: InkWell(
+                                    borderRadius: BorderRadius.circular(14),
+                                    onTap: _handleBack,
+                                    child: ConstrainedBox(
+                                      constraints: const BoxConstraints(
+                                        minWidth: 44,
+                                        minHeight: 44,
+                                      ),
+                                      child: const SizedBox(
+                                        width: 44,
+                                        height: 44,
+                                        child: Center(
+                                          child: Icon(
+                                            Icons.chevron_left_rounded,
+                                            color: AppColors.figmaCoffee,
+                                            size: 26,
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 12),
+                            Flexible(
+                              child: TextButton.icon(
+                                onPressed: () {
+                                  setState(() {
+                                    _showDemoAccounts = !_showDemoAccounts;
+                                  });
+                                },
+                                style: TextButton.styleFrom(
+                                  minimumSize: const Size(44, 44),
+                                  tapTargetSize: MaterialTapTargetSize.padded,
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 12,
+                                    vertical: 10,
+                                  ),
+                                  backgroundColor: AppColors.figmaSoftCream,
+                                  shape: RoundedRectangleBorder(
+                                    borderRadius: BorderRadius.circular(12),
+                                    side: const BorderSide(
+                                      color: Color(0xFF9A8577),
+                                    ),
+                                  ),
+                                ),
+                                icon: Icon(
+                                  _showDemoAccounts
+                                      ? Icons.expand_less_rounded
+                                      : Icons.touch_app_rounded,
+                                  size: 16,
+                                  color: AppColors.figmaCoffee,
+                                ),
+                                label: Text(
+                                  'Demo Akun',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: GoogleFonts.plusJakartaSans(
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w700,
+                                    color: AppColors.figmaCoffee,
+                                  ),
+                                ),
+                              ),
+                            ),
                           ],
                         ),
-                      ],
-                    ),
-                  ),
-                ],
 
-                const SizedBox(height: 24),
-
-                // Heading
-                Text(
-                  'Selamat Datang!',
-                  style: GoogleFonts.plusJakartaSans(
-                    fontSize: 26,
-                    fontWeight: FontWeight.w800,
-                    letterSpacing: -0.3,
-                    color: AppColors.figmaCoffee,
-                  ),
-                ),
-                const SizedBox(height: 6),
-                Text(
-                  'Silakan masuk untuk melanjutkan pesanan Anda.',
-                  style: GoogleFonts.plusJakartaSans(
-                    fontSize: 14,
-                    fontWeight: FontWeight.w400,
-                    color: AppColors.textMuted,
-                  ),
-                ),
-
-                const SizedBox(height: 32),
-
-                // Form Fields
-                AuthTextField(
-                  label: 'Email / No. Handphone',
-                  hintText: 'example@mail.com',
-                  controller: _emailController,
-                  keyboardType: TextInputType.emailAddress,
-                  textInputAction: TextInputAction.next,
-                ),
-
-                const SizedBox(height: 18),
-
-                AuthTextField(
-                  label: 'Password',
-                  hintText: '••••••••',
-                  controller: _passwordController,
-                  isPassword: true,
-                  isPasswordVisible: _isPasswordVisible,
-                  onTogglePassword: () {
-                    setState(() {
-                      _isPasswordVisible = !_isPasswordVisible;
-                    });
-                  },
-                  textInputAction: TextInputAction.done,
-                  onSubmitted: (_) => auth.isLoading ? null : _submitLogin(),
-                ),
-
-                const SizedBox(height: 26),
-
-                // MASUK Button
-                SizedBox(
-                  width: double.infinity,
-                  height: 52,
-                  child: ElevatedButton(
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: AppColors.figmaCoffee,
-                      foregroundColor: Colors.white,
-                      elevation: 0,
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(16),
-                      ),
-                    ),
-                    onPressed: auth.isLoading ? null : _submitLogin,
-                    child: auth.isLoading
-                        ? const SizedBox(
-                            width: 22,
-                            height: 22,
-                            child: CircularProgressIndicator(
-                              strokeWidth: 2.2,
+                        // Collapsible Demo Account Bar
+                        if (_showDemoAccounts) ...[
+                          const SizedBox(height: 12),
+                          Container(
+                            width: double.infinity,
+                            padding: const EdgeInsets.all(12),
+                            decoration: BoxDecoration(
                               color: Colors.white,
+                              borderRadius: BorderRadius.circular(16),
+                              border: Border.all(
+                                color: AppColors.borderSubtle,
+                              ),
                             ),
-                          )
-                        : Text(
-                            'MASUK',
-                            style: GoogleFonts.plusJakartaSans(
-                              fontSize: 15,
-                              fontWeight: FontWeight.w700,
-                              letterSpacing: 0.5,
-                            ),
-                          ),
-                  ),
-                ),
-
-                const SizedBox(height: 22),
-
-                // Divider: Atau masuk dengan
-                Row(
-                  children: [
-                    const Expanded(
-                      child: Divider(color: Color(0xFFEADBCE), thickness: 1),
-                    ),
-                    Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 12),
-                      child: Text(
-                        'Atau masuk dengan',
-                        style: GoogleFonts.plusJakartaSans(
-                          fontSize: 12,
-                          fontWeight: FontWeight.w500,
-                          color: const Color(0xFFB19A8A),
-                        ),
-                      ),
-                    ),
-                    const Expanded(
-                      child: Divider(color: Color(0xFFEADBCE), thickness: 1),
-                    ),
-                  ],
-                ),
-
-                const SizedBox(height: 18),
-
-                // Social Auth Button: Google (Centered, OTP Removed)
-                SocialAuthRow(
-                  onGoogleTap: () {
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      const SnackBar(
-                        content: Text('Login via Google belum diaktifkan.'),
-                        backgroundColor: AppColors.roastedCoffee,
-                      ),
-                    );
-                  },
-                ),
-
-                const SizedBox(height: 30),
-
-                // Bottom Register Redirect Link
-                Center(
-                  child: GestureDetector(
-                    onTap: () {
-                      Navigator.push(
-                        context,
-                        MaterialPageRoute(
-                          builder: (_) => const RegisterScreen(),
-                        ),
-                      );
-                    },
-                    child: RichText(
-                      text: TextSpan(
-                        text: 'Belum punya akun? ',
-                        style: GoogleFonts.plusJakartaSans(
-                          fontSize: 13,
-                          fontWeight: FontWeight.w500,
-                          color: AppColors.textMuted,
-                        ),
-                        children: [
-                          TextSpan(
-                            text: 'Daftar Sekarang',
-                            style: GoogleFonts.plusJakartaSans(
-                              fontSize: 13,
-                              fontWeight: FontWeight.w700,
-                              color: AppColors.figmaCoffee,
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  'PILIH AKUN ROLE DEMO (OTOMATIS LOGIN):',
+                                  style: GoogleFonts.plusJakartaSans(
+                                    fontSize: 10,
+                                    fontWeight: FontWeight.w800,
+                                    letterSpacing: 0.5,
+                                    color: AppColors.figmaHazelnut,
+                                  ),
+                                ),
+                                const SizedBox(height: 10),
+                                Wrap(
+                                  spacing: 10,
+                                  runSpacing: 10,
+                                  children: [
+                                    _buildQuickRoleChip(
+                                      '👑 Admin',
+                                      'admin@coffi.com',
+                                    ),
+                                    _buildQuickRoleChip(
+                                      '💼 Kasir',
+                                      'kasir@coffi.com',
+                                    ),
+                                    _buildQuickRoleChip(
+                                      '🍳 Dapur',
+                                      'dapur@coffi.com',
+                                    ),
+                                    _buildQuickRoleChip(
+                                      '👤 Pelanggan',
+                                      'user@coffi.com',
+                                    ),
+                                  ],
+                                ),
+                              ],
                             ),
                           ),
                         ],
-                      ),
+
+                        const SizedBox(height: 24),
+
+                        // Heading
+                        Text(
+                          'Selamat Datang!',
+                          style: GoogleFonts.plusJakartaSans(
+                            fontSize: 26,
+                            fontWeight: FontWeight.w800,
+                            letterSpacing: -0.3,
+                            color: AppColors.figmaCoffee,
+                          ),
+                        ),
+                        const SizedBox(height: 6),
+                        Text(
+                          'Silakan masuk untuk melanjutkan pesanan Anda.',
+                          style: GoogleFonts.plusJakartaSans(
+                            fontSize: 14,
+                            fontWeight: FontWeight.w400,
+                            color: AppColors.textMuted,
+                          ),
+                        ),
+
+                        const SizedBox(height: 32),
+
+                        // Form Fields
+                        AuthTextField(
+                          label: 'Email / No. Handphone',
+                          hintText: 'example@mail.com',
+                          controller: _emailController,
+                          keyboardType: TextInputType.emailAddress,
+                          textInputAction: TextInputAction.next,
+                        ),
+
+                        const SizedBox(height: 18),
+
+                        AuthTextField(
+                          label: 'Password',
+                          hintText: '••••••••',
+                          controller: _passwordController,
+                          isPassword: true,
+                          isPasswordVisible: _isPasswordVisible,
+                          onTogglePassword: () {
+                            setState(() {
+                              _isPasswordVisible = !_isPasswordVisible;
+                            });
+                          },
+                          textInputAction: TextInputAction.done,
+                          onSubmitted: (_) =>
+                              auth.isLoading ? null : _submitLogin(),
+                        ),
+
+                        const SizedBox(height: 26),
+
+                        // MASUK Button
+                        SizedBox(
+                          width: double.infinity,
+                          child: ElevatedButton(
+                            style: ElevatedButton.styleFrom(
+                              backgroundColor: AppColors.figmaCoffee,
+                              foregroundColor: Colors.white,
+                              elevation: 0,
+                              minimumSize: const Size(double.infinity, 52),
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 20,
+                                vertical: 14,
+                              ),
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(16),
+                              ),
+                            ),
+                            onPressed: auth.isLoading ? null : _submitLogin,
+                            child: auth.isLoading
+                                ? const SizedBox(
+                                    width: 22,
+                                    height: 22,
+                                    child: CircularProgressIndicator(
+                                      strokeWidth: 2.2,
+                                      color: Colors.white,
+                                      semanticsLabel: 'Memuat proses masuk',
+                                    ),
+                                  )
+                                : Text(
+                                    'MASUK',
+                                    textAlign: TextAlign.center,
+                                    style: GoogleFonts.plusJakartaSans(
+                                      fontSize: 15,
+                                      fontWeight: FontWeight.w700,
+                                      letterSpacing: 0.5,
+                                    ),
+                                  ),
+                          ),
+                        ),
+
+                        const SizedBox(height: 22),
+
+                        // Divider: Atau masuk dengan
+                        Row(
+                          children: [
+                            const Expanded(
+                              child: Divider(
+                                color: AppColors.borderSubtle,
+                                thickness: 1,
+                              ),
+                            ),
+                            Flexible(
+                              flex: 0,
+                              child: Padding(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 12,
+                                ),
+                                child: Text(
+                                  'Atau masuk dengan',
+                                  textAlign: TextAlign.center,
+                                  style: GoogleFonts.plusJakartaSans(
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w500,
+                                    color: AppColors.textMuted,
+                                  ),
+                                ),
+                              ),
+                            ),
+                            const Expanded(
+                              child: Divider(
+                                color: AppColors.borderSubtle,
+                                thickness: 1,
+                              ),
+                            ),
+                          ],
+                        ),
+
+                        const SizedBox(height: 18),
+
+                        // Social Auth Button: Google (Centered, OTP Removed)
+                        SocialAuthRow(
+                          onGoogleTap: () {
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              const SnackBar(
+                                content: Text(
+                                  'Login via Google belum diaktifkan.',
+                                ),
+                                backgroundColor: AppColors.roastedCoffee,
+                              ),
+                            );
+                          },
+                        ),
+
+                        const SizedBox(height: 26),
+
+                        // Bottom Register Redirect Link
+                        Center(
+                          child: Semantics(
+                            button: true,
+                            child: Material(
+                              color: Colors.transparent,
+                              child: InkWell(
+                                borderRadius: BorderRadius.circular(12),
+                                onTap: () {
+                                  Navigator.push(
+                                    context,
+                                    MaterialPageRoute(
+                                      builder: (_) => const RegisterScreen(),
+                                    ),
+                                  );
+                                },
+                                child: ConstrainedBox(
+                                  constraints: const BoxConstraints(
+                                    minWidth: 44,
+                                    minHeight: 44,
+                                  ),
+                                  child: Padding(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 12,
+                                      vertical: 10,
+                                    ),
+                                    child: Center(
+                                      widthFactor: 1.0,
+                                      heightFactor: 1.0,
+                                      child: Text.rich(
+                                        textAlign: TextAlign.center,
+                                        TextSpan(
+                                          text: 'Belum punya akun? ',
+                                          style: GoogleFonts.plusJakartaSans(
+                                            fontSize: 13,
+                                            fontWeight: FontWeight.w500,
+                                            color: AppColors.textMuted,
+                                          ),
+                                          children: [
+                                            TextSpan(
+                                              text: 'Daftar Sekarang',
+                                              style:
+                                                  GoogleFonts.plusJakartaSans(
+                                                    fontSize: 13,
+                                                    fontWeight: FontWeight.w700,
+                                                    color:
+                                                        AppColors.figmaCoffee,
+                                                  ),
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+
+                        const SizedBox(height: 16),
+                      ],
                     ),
                   ),
                 ),
-
-                const SizedBox(height: 20),
-              ],
-            ),
+              );
+            },
           ),
         ),
       ),
@@ -391,26 +512,38 @@ class _LoginScreenState extends State<LoginScreen> {
   }
 
   Widget _buildQuickRoleChip(String label, String email) {
-    return InkWell(
-      borderRadius: BorderRadius.circular(10),
-      onTap: () {
-        _emailController.text = email;
-        _passwordController.text = '123456';
-        _submitLogin();
-      },
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-        decoration: BoxDecoration(
-          color: AppColors.figmaSoftCream,
+    return Semantics(
+      button: true,
+      label: 'Masuk demo $label',
+      child: Material(
+        color: AppColors.figmaSoftCream,
+        borderRadius: BorderRadius.circular(10),
+        child: InkWell(
           borderRadius: BorderRadius.circular(10),
-          border: Border.all(color: const Color(0xFFEADBCE)),
-        ),
-        child: Text(
-          label,
-          style: GoogleFonts.plusJakartaSans(
-            fontSize: 11,
-            fontWeight: FontWeight.w700,
-            color: AppColors.figmaCoffee,
+          onTap: () {
+            _emailController.text = email;
+            _passwordController.text = '123456';
+            _submitLogin();
+          },
+          child: Container(
+            constraints: const BoxConstraints(minWidth: 44, minHeight: 44),
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(10),
+              border: Border.all(color: const Color(0xFF9A8577)),
+            ),
+            child: Center(
+              widthFactor: 1.0,
+              heightFactor: 1.0,
+              child: Text(
+                label,
+                style: GoogleFonts.plusJakartaSans(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w700,
+                  color: AppColors.figmaCoffee,
+                ),
+              ),
+            ),
           ),
         ),
       ),

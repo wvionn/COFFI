@@ -93,11 +93,15 @@ class CartProvider extends ChangeNotifier {
     required ProductModel product,
     int quantity = 1,
     String? notes,
+    double? customUnitPrice,
   }) {
-    // Check if identical item with exact same notes already exists
+    final effectiveUnitPrice = customUnitPrice ?? product.price;
+    // Check if identical item with exact same notes and unit price already exists
     final existingIndex = _items.indexWhere(
       (item) =>
-          item.productId == product.id && (item.notes ?? '') == (notes ?? ''),
+          item.productId == product.id &&
+          (item.notes ?? '') == (notes ?? '') &&
+          (item.unitPrice - effectiveUnitPrice).abs() < 0.01,
     );
 
     if (existingIndex != -1) {
@@ -114,9 +118,9 @@ class CartProvider extends ChangeNotifier {
         productId: product.id,
         productName: product.name,
         quantity: quantity,
-        unitPrice: product.price,
+        unitPrice: effectiveUnitPrice,
         hpp: product.costPrice,
-        subtotal: product.price * quantity,
+        subtotal: effectiveUnitPrice * quantity,
         notes: notes,
       );
       _items.add(newItem);

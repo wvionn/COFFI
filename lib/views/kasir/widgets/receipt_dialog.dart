@@ -1,15 +1,19 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:intl/intl.dart';
 import '../../../core/constants/app_colors.dart';
 import '../../../core/utils/currency_formatter.dart';
 import '../../../models/order_model.dart';
+import '../../../services/customer_receipt_pdf_service.dart';
+import '../../../services/store_settings_service.dart';
 
 class ReceiptDialog extends StatelessWidget {
   final OrderModel order;
   final String paymentMethod;
   final double amountPaid;
   final double changeAmount;
+  final String? referenceNumber;
   final VoidCallback onNewTransaction;
 
   const ReceiptDialog({
@@ -18,6 +22,7 @@ class ReceiptDialog extends StatelessWidget {
     required this.paymentMethod,
     required this.amountPaid,
     required this.changeAmount,
+    this.referenceNumber,
     required this.onNewTransaction,
   });
 
@@ -103,10 +108,12 @@ class ReceiptDialog extends StatelessWidget {
                       _buildDashedLine(),
                       const SizedBox(height: 12),
 
-                      // Cafe Header
+                      // Cafe Header (Dynamic from StoreSettingsService)
                       Center(
                         child: Text(
-                          'COFFI COFFEE & RESTO',
+                          StoreSettingsService.instance.outletName
+                              .toUpperCase(),
+                          textAlign: TextAlign.center,
                           style: GoogleFonts.courierPrime(
                             fontSize: 14,
                             fontWeight: FontWeight.bold,
@@ -116,7 +123,7 @@ class ReceiptDialog extends StatelessWidget {
                       ),
                       Center(
                         child: Text(
-                          'Jl. Kampus Merdeka No. 42',
+                          'COFFI Coffee & Kitchen',
                           style: GoogleFonts.courierPrime(fontSize: 11),
                         ),
                       ),
@@ -132,13 +139,19 @@ class ReceiptDialog extends StatelessWidget {
                         '${order.displayQueueNumber} • ${order.orderTypeLabel}',
                         isBold: true,
                       ),
+                      if (order.tableNumber != null &&
+                          order.tableNumber!.trim().isNotEmpty)
+                        _buildReceiptRow('Meja', 'Meja ${order.tableNumber}'),
                       _buildReceiptRow(
                         'Waktu',
                         dateFormat.format(order.createdAt),
                       ),
                       _buildReceiptRow(
                         'Kasir',
-                        order.cashierName ?? 'Siti Rahma',
+                        (order.cashierName != null &&
+                                order.cashierName!.trim().isNotEmpty)
+                            ? order.cashierName!
+                            : 'Kasir POS',
                       ),
                       _buildReceiptRow(
                         'Atas Nama',
@@ -227,15 +240,26 @@ class ReceiptDialog extends StatelessWidget {
                         'Metode Bayar',
                         paymentMethod.toUpperCase(),
                       ),
+                      if (referenceNumber != null &&
+                          referenceNumber!.trim().isNotEmpty)
+                        _buildReceiptRow('No. Ref', referenceNumber!.trim()),
                       _buildReceiptRow(
-                        'Uang Diterima',
+                        paymentMethod == 'cash'
+                            ? 'Uang Diterima'
+                            : 'Nominal Dibayar',
                         CurrencyFormatter.format(amountPaid),
                       ),
-                      _buildReceiptRow(
-                        'Kembalian',
-                        CurrencyFormatter.format(changeAmount),
-                        isBold: true,
-                      ),
+                      if (paymentMethod == 'cash')
+                        _buildReceiptRow(
+                          'Kembalian',
+                          CurrencyFormatter.format(changeAmount),
+                          isBold: true,
+                        ),
+                      if (order.notes != null &&
+                          order.notes!.trim().isNotEmpty) ...[
+                        const SizedBox(height: 6),
+                        _buildReceiptRow('Catatan', order.notes!.trim()),
+                      ],
 
                       const SizedBox(height: 12),
                       _buildDashedLine(),
@@ -248,12 +272,6 @@ class ReceiptDialog extends StatelessWidget {
                             fontSize: 11,
                             fontStyle: FontStyle.italic,
                           ),
-                        ),
-                      ),
-                      Center(
-                        child: Text(
-                          'Wifi: COFFI_Guest / Pass: kopienak',
-                          style: GoogleFonts.courierPrime(fontSize: 10),
                         ),
                       ),
                     ],
@@ -280,15 +298,25 @@ class ReceiptDialog extends StatelessWidget {
                           style: OutlinedButton.styleFrom(
                             padding: const EdgeInsets.symmetric(vertical: 12),
                           ),
-                          onPressed: () {
-                            ScaffoldMessenger.of(context).showSnackBar(
-                              const SnackBar(
-                                content: Text(
-                                  '🖨️ Mencetak struk ke Printer Bluetooth Thermal 58mm...',
+                          onPressed: () async {
+                            try {
+                              await CustomerReceiptPdfService
+                                  .printOrSaveReceipt(
+                                order: order,
+                                isPaid: true,
+                                referenceNumber: referenceNumber,
+                              );
+                            } catch (e) {
+                              if (!context.mounted) return;
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                SnackBar(
+                                  content: Text(
+                                    'Gagal membuka dialog cetak struk: $e',
+                                  ),
+                                  backgroundColor: AppColors.berryRed,
                                 ),
-                                duration: Duration(seconds: 2),
-                              ),
-                            );
+                              );
+                            }
                           },
                           icon: const Icon(Icons.print_rounded, size: 18),
                           label: const Text('Cetak Struk'),
@@ -300,12 +328,21 @@ class ReceiptDialog extends StatelessWidget {
                           style: OutlinedButton.styleFrom(
                             padding: const EdgeInsets.symmetric(vertical: 12),
                           ),
-                          onPressed: () {
+                          onPressed: () async {
+                            final text = CustomerReceiptPdfService
+                                .buildPlainTextReceipt(
+                              order: order,
+                              isPaid: true,
+                              referenceNumber: referenceNumber,
+                            );
+                            await Clipboard.setData(ClipboardData(text: text));
+                            if (!context.mounted) return;
                             ScaffoldMessenger.of(context).showSnackBar(
                               const SnackBar(
                                 content: Text(
-                                  '💬 Menyiapkan struk digital untuk dikirim ke WhatsApp...',
+                                  'Teks struk berhasil disalin! Siap ditempel ke WhatsApp pelanggan.',
                                 ),
+                                backgroundColor: AppColors.matchaGreen,
                                 duration: Duration(seconds: 2),
                               ),
                             );

@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
+import '../../../core/constants/app_colors.dart';
 
 class SocialAuthRow extends StatelessWidget {
   final VoidCallback? onGoogleTap;
@@ -14,44 +15,57 @@ class SocialAuthRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Center(
-      child: Material(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(16),
-        child: InkWell(
-          onTap: onGoogleTap,
+      child: Semantics(
+        button: true,
+        child: Material(
+          color: Colors.white,
           borderRadius: BorderRadius.circular(16),
-          child: Container(
-            width: double.infinity,
-            height: 50,
-            constraints: const BoxConstraints(maxWidth: 320),
-            decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(16),
-              border: Border.all(
-                color: const Color(0xFFE8DDD3),
-                width: 1.2,
+          child: InkWell(
+            onTap: onGoogleTap,
+            borderRadius: BorderRadius.circular(16),
+            child: Container(
+              width: double.infinity,
+              constraints: const BoxConstraints(
+                minHeight: 50,
+                maxWidth: 320,
               ),
-              boxShadow: [
-                BoxShadow(
-                  color: const Color(0xFF38220F).withOpacity(0.04),
-                  blurRadius: 8,
-                  offset: const Offset(0, 2),
+              padding: const EdgeInsets.symmetric(
+                horizontal: 16,
+                vertical: 12,
+              ),
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(16),
+                border: Border.all(
+                  color: const Color(0xFF9A8577),
+                  width: 1.2,
                 ),
-              ],
-            ),
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                _buildGoogleIcon(),
-                const SizedBox(width: 12),
-                Text(
-                  'Google',
-                  style: GoogleFonts.plusJakartaSans(
-                    fontSize: 14,
-                    fontWeight: FontWeight.w700,
-                    color: const Color(0xFF38220F),
+                boxShadow: const [
+                  BoxShadow(
+                    color: Color(0x0A38220F),
+                    blurRadius: 8,
+                    offset: Offset(0, 2),
                   ),
-                ),
-              ],
+                ],
+              ),
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  ExcludeSemantics(child: _buildGoogleIcon()),
+                  const SizedBox(width: 12),
+                  Flexible(
+                    child: Text(
+                      'Google',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: GoogleFonts.plusJakartaSans(
+                        fontSize: 14,
+                        fontWeight: FontWeight.w700,
+                        color: AppColors.espressoDark,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
             ),
           ),
         ),

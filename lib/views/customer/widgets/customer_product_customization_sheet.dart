@@ -5,6 +5,7 @@ import '../../../core/constants/app_colors.dart';
 import '../../../core/utils/currency_formatter.dart';
 import '../../../models/product_model.dart';
 import '../../../providers/cart_provider.dart';
+import '../../../providers/menu_provider.dart';
 import 'favorite_heart_button.dart';
 
 class CustomerProductCustomizationSheet extends StatefulWidget {
@@ -43,6 +44,45 @@ class _CustomerProductCustomizationSheetState
 
   final double _extraShotPrice = 5000.0;
   final double _oatMilkPrice = 10000.0;
+  final TextEditingController _foodNoteController = TextEditingController();
+
+  @override
+  void dispose() {
+    _foodNoteController.dispose();
+    super.dispose();
+  }
+
+  bool _isBeverageProduct(BuildContext context) {
+    final menu = context.read<MenuProvider>();
+    final catName = menu.categories
+        .where((c) => c.id == widget.product.categoryId)
+        .map((c) => c.name.toLowerCase())
+        .firstOrNull;
+    final prodName = widget.product.name.toLowerCase();
+    const foodKeywords = [
+      'food',
+      'meal',
+      'makanan',
+      'pastry',
+      'snack',
+      'dessert',
+      'croissant',
+      'fries',
+      'nasi',
+      'mie',
+      'roti',
+      'cake',
+      'toast',
+      'waffle',
+    ];
+    if (catName != null && foodKeywords.any((k) => catName.contains(k))) {
+      return false;
+    }
+    if (foodKeywords.any((k) => prodName.contains(k))) {
+      return false;
+    }
+    return true;
+  }
 
   double get _calculatedUnitPrice {
     double total = widget.product.price;
@@ -51,7 +91,10 @@ class _CustomerProductCustomizationSheetState
     return total;
   }
 
-  String get _formattedNotes {
+  String _buildFormattedNotes({required bool isBeverage}) {
+    if (!isBeverage) {
+      return _foodNoteController.text.trim();
+    }
     final List<String> notes = [];
     notes.add(_selectedTemperature);
 
@@ -63,18 +106,22 @@ class _CustomerProductCustomizationSheetState
       notes.add('No Sugar');
     }
 
-    if (_extraShot) notes.add('Extra Shot');
-    if (_oatMilk) notes.add('Oat Milk');
+    if (_extraShot) notes.add('Extra Shot (+Rp 5.000)');
+    if (_oatMilk) notes.add('Oat Milk (+Rp 10.000)');
 
     return notes.join(', ');
   }
 
   void _handleAddToCart() {
+    final isBeverage = _isBeverageProduct(context);
+    final unitPrice = isBeverage ? _calculatedUnitPrice : widget.product.price;
+    final notes = _buildFormattedNotes(isBeverage: isBeverage);
     final cart = context.read<CartProvider>();
     cart.addItem(
       product: widget.product,
       quantity: 1,
-      notes: _formattedNotes,
+      notes: notes.isNotEmpty ? notes : null,
+      customUnitPrice: unitPrice,
     );
 
     Navigator.pop(context);
@@ -213,106 +260,143 @@ class _CustomerProductCustomizationSheetState
 
                         const SizedBox(height: 22),
 
-                        // 1. TEMPERATURE SECTION
-                        _buildSectionHeader('TEMPERATURE'),
-                        const SizedBox(height: 10),
-                        Row(
-                          children: [
-                            Expanded(
-                              child: _buildPillOption(
-                                label: 'Ice',
-                                icon: Icons.ac_unit_rounded,
-                                isSelected: _selectedTemperature == 'Ice',
-                                onTap: () =>
-                                    setState(() => _selectedTemperature = 'Ice'),
+                        if (_isBeverageProduct(context)) ...[
+                          // 1. TEMPERATURE SECTION
+                          _buildSectionHeader('TEMPERATURE'),
+                          const SizedBox(height: 10),
+                          Row(
+                            children: [
+                              Expanded(
+                                child: _buildPillOption(
+                                  label: 'Ice',
+                                  icon: Icons.ac_unit_rounded,
+                                  isSelected: _selectedTemperature == 'Ice',
+                                  onTap: () => setState(
+                                    () => _selectedTemperature = 'Ice',
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(width: 12),
+                              Expanded(
+                                child: _buildPillOption(
+                                  label: 'Hot',
+                                  icon: Icons.local_fire_department_rounded,
+                                  isSelected: _selectedTemperature == 'Hot',
+                                  onTap: () => setState(
+                                    () => _selectedTemperature = 'Hot',
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+
+                          const SizedBox(height: 22),
+
+                          // 2. SUGAR LEVEL SECTION
+                          _buildSectionHeader('SUGAR LEVEL'),
+                          const SizedBox(height: 10),
+                          Row(
+                            children: [
+                              Expanded(
+                                child: _buildTextPill(
+                                  label: 'NORMAL',
+                                  isSelected: _selectedSugar == 'NORMAL',
+                                  onTap: () => setState(
+                                    () => _selectedSugar = 'NORMAL',
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(width: 10),
+                              Expanded(
+                                child: _buildTextPill(
+                                  label: 'LESS',
+                                  isSelected: _selectedSugar == 'LESS',
+                                  onTap: () =>
+                                      setState(() => _selectedSugar = 'LESS'),
+                                ),
+                              ),
+                              const SizedBox(width: 10),
+                              Expanded(
+                                child: _buildTextPill(
+                                  label: 'NO SUGAR',
+                                  isSelected: _selectedSugar == 'NO SUGAR',
+                                  onTap: () => setState(
+                                    () => _selectedSugar = 'NO SUGAR',
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+
+                          const SizedBox(height: 22),
+
+                          // 3. ADD-ONS SECTION
+                          Row(
+                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                            children: [
+                              _buildSectionHeader('ADD-ONS'),
+                              Text(
+                                'Opsional',
+                                style: GoogleFonts.plusJakartaSans(
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w500,
+                                  color: const Color(0xFFA18A7B),
+                                ),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 10),
+
+                          // Add-on 1: Extra Shot
+                          _buildAddOnCard(
+                            title: 'Extra Shot',
+                            price: '+${formatRupiah(_extraShotPrice)}',
+                            isChecked: _extraShot,
+                            onToggle: () =>
+                                setState(() => _extraShot = !_extraShot),
+                          ),
+
+                          const SizedBox(height: 10),
+
+                          // Add-on 2: Oat Milk
+                          _buildAddOnCard(
+                            title: 'Oat Milk',
+                            price: '+${formatRupiah(_oatMilkPrice)}',
+                            isChecked: _oatMilk,
+                            onToggle: () =>
+                                setState(() => _oatMilk = !_oatMilk),
+                          ),
+                        ] else ...[
+                          _buildSectionHeader('CATATAN PENYAJIAN (OPSIONAL)'),
+                          const SizedBox(height: 10),
+                          TextField(
+                            controller: _foodNoteController,
+                            maxLines: 2,
+                            decoration: InputDecoration(
+                              hintText:
+                                  'Contoh: Hangatkan, saus terpisah, tanpa pedas...',
+                              hintStyle: GoogleFonts.plusJakartaSans(
+                                fontSize: 12.5,
+                                color: const Color(0xFFB19A8A),
+                              ),
+                              filled: true,
+                              fillColor: const Color(0xFFFAF6F2),
+                              contentPadding: const EdgeInsets.all(14),
+                              border: OutlineInputBorder(
+                                borderRadius: BorderRadius.circular(16),
+                                borderSide: const BorderSide(
+                                  color: Color(0xFFEADBCE),
+                                ),
+                              ),
+                              enabledBorder: OutlineInputBorder(
+                                borderRadius: BorderRadius.circular(16),
+                                borderSide: const BorderSide(
+                                  color: Color(0xFFEADBCE),
+                                ),
                               ),
                             ),
-                            const SizedBox(width: 12),
-                            Expanded(
-                              child: _buildPillOption(
-                                label: 'Hot',
-                                icon: Icons.local_fire_department_rounded,
-                                isSelected: _selectedTemperature == 'Hot',
-                                onTap: () =>
-                                    setState(() => _selectedTemperature = 'Hot'),
-                              ),
-                            ),
-                          ],
-                        ),
-
-                        const SizedBox(height: 22),
-
-                        // 2. SUGAR LEVEL SECTION
-                        _buildSectionHeader('SUGAR LEVEL'),
-                        const SizedBox(height: 10),
-                        Row(
-                          children: [
-                            Expanded(
-                              child: _buildTextPill(
-                                label: 'NORMAL',
-                                isSelected: _selectedSugar == 'NORMAL',
-                                onTap: () =>
-                                    setState(() => _selectedSugar = 'NORMAL'),
-                              ),
-                            ),
-                            const SizedBox(width: 10),
-                            Expanded(
-                              child: _buildTextPill(
-                                label: 'LESS',
-                                isSelected: _selectedSugar == 'LESS',
-                                onTap: () =>
-                                    setState(() => _selectedSugar = 'LESS'),
-                              ),
-                            ),
-                            const SizedBox(width: 10),
-                            Expanded(
-                              child: _buildTextPill(
-                                label: 'NO SUGAR',
-                                isSelected: _selectedSugar == 'NO SUGAR',
-                                onTap: () =>
-                                    setState(() => _selectedSugar = 'NO SUGAR'),
-                              ),
-                            ),
-                          ],
-                        ),
-
-                        const SizedBox(height: 22),
-
-                        // 3. ADD-ONS SECTION
-                        Row(
-                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                          children: [
-                            _buildSectionHeader('ADD-ONS'),
-                            Text(
-                              'Opsional',
-                              style: GoogleFonts.plusJakartaSans(
-                                fontSize: 11,
-                                fontWeight: FontWeight.w500,
-                                color: const Color(0xFFA18A7B),
-                              ),
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: 10),
-
-                        // Add-on 1: Extra Shot
-                        _buildAddOnCard(
-                          title: 'Extra Shot',
-                          price: '+5.0',
-                          isChecked: _extraShot,
-                          onToggle: () =>
-                              setState(() => _extraShot = !_extraShot),
-                        ),
-
-                        const SizedBox(height: 10),
-
-                        // Add-on 2: Oat Milk
-                        _buildAddOnCard(
-                          title: 'Oat Milk',
-                          price: '+10.0',
-                          isChecked: _oatMilk,
-                          onToggle: () => setState(() => _oatMilk = !_oatMilk),
-                        ),
+                          ),
+                        ],
                       ],
                     ),
                   ),

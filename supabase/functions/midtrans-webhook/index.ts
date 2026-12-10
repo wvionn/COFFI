@@ -66,23 +66,23 @@ Deno.serve(async (req: Request) => {
     const serviceRoleKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") || "";
     const supabase = createClient(supabaseUrl, serviceRoleKey);
 
-    // 2. Locate payment record by midtrans_order_id or reference_number
+    // 2. Locate payment record by midtrans_order_id or reference_number (safe against multiple rows)
     let paymentRow: Record<string, unknown> | null = null;
-    const { data: byMidtransId } = await supabase
+    const { data: byMidtransRows } = await supabase
       .from("payments")
       .select("*")
       .eq("midtrans_order_id", midtransOrderId)
-      .maybeSingle();
+      .limit(1);
 
-    if (byMidtransId) {
-      paymentRow = byMidtransId;
+    if (byMidtransRows && byMidtransRows.length > 0) {
+      paymentRow = byMidtransRows[0];
     } else {
-      const { data: byRef } = await supabase
+      const { data: byRefRows } = await supabase
         .from("payments")
         .select("*")
         .eq("reference_number", midtransOrderId)
-        .maybeSingle();
-      paymentRow = byRef;
+        .limit(1);
+      paymentRow = byRefRows?.[0] ?? null;
     }
 
     if (!paymentRow?.order_id) {
@@ -96,16 +96,42 @@ Deno.serve(async (req: Request) => {
     const orderId = String(paymentRow.order_id);
     const nowIso = new Date().toISOString();
 
+    const { data: orderRow } = await supabase
+      .from("orders")
+      .select("*")
+      .eq("id", orderId)
+      .maybeSingle();
+
     const isPaid =
       txStatus === "settlement" ||
       (txStatus === "capture" && fraudStatus === "accept");
     const isFailed =
       txStatus === "expire" || txStatus === "cancel" || txStatus === "deny";
+    const isRefunded =
+      txStatus === "refund" || txStatus === "partial_refund" || txStatus === "chargeback";
 
     if (isPaid) {
+      // 3. Verify settled gross_amount matches authoritative order total in DB
+      const settledGross = Math.round(Number(grossAmount || 0));
+      const expectedTotal = Math.round(
+        Number(orderRow?.total_amount ?? paymentRow.amount_paid ?? 0),
+      );
+      if (expectedTotal > 0 && settledGross + 1 < expectedTotal) {
+        console.error(
+          `Midtrans gross_amount mismatch for order ${orderId}: settled=${settledGross}, expected=${expectedTotal}`,
+        );
+        return new Response(
+          JSON.stringify({
+            error: "Nominal pembayaran tidak sesuai dengan total tagihan.",
+          }),
+          { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } },
+        );
+      }
+
       // Mark payment as paid
       const payUpdate: Record<string, unknown> = {
         payment_status: "paid",
+        amount_paid: settledGross > 0 ? settledGross : expectedTotal,
         paid_at: nowIso,
         reference_number: midtransOrderId,
       };
@@ -126,29 +152,8 @@ Deno.serve(async (req: Request) => {
           .eq("order_id", orderId);
       }
 
-      // Fetch order and transition menunggu_validasi -> pending (auto-masuk Dapur)
-      const { data: orderRow } = await supabase
-        .from("orders")
-        .select("*")
-        .eq("id", orderId)
-        .maybeSingle();
-
-      const currentStatus = String(orderRow?.status || "").trim().toLowerCase();
-      if (
-        currentStatus === "menunggu_validasi" ||
-        currentStatus === "waiting_validation"
-      ) {
-        const { error: statusErr } = await supabase
-          .from("orders")
-          .update({ status: "pending", updated_at: nowIso })
-          .eq("id", orderId);
-        if (statusErr) {
-          await supabase
-            .from("orders")
-            .update({ status: "pending" })
-            .eq("id", orderId);
-        }
-      }
+      // Keep orders.status at `menunggu_validasi` so Kasir explicitly verifies
+      // the settled payment before the order enters Kitchen KDS.
 
       // Auto-send HTML invoice email if not yet emailed
       let emailResult = { sent: false, message: "Skipped" };
@@ -165,7 +170,11 @@ Deno.serve(async (req: Request) => {
           if (prof?.email) recipientEmail = String(prof.email).trim();
         }
 
-        if (recipientEmail && recipientEmail.includes("@")) {
+        if (
+          recipientEmail &&
+          recipientEmail.includes("@") &&
+          !recipientEmail.toLowerCase().endsWith("@coffi.com")
+        ) {
           const [{ data: rawItems }, { data: products }, { data: storeRow }] =
             await Promise.all([
               supabase.from("order_items").select("*").eq("order_id", orderId),
@@ -253,6 +262,13 @@ Deno.serve(async (req: Request) => {
         }),
         { status: 200, headers: { ...corsHeaders, "Content-Type": "application/json" } },
       );
+    }
+
+    if (isRefunded) {
+      await supabase
+        .from("payments")
+        .update({ payment_status: "refunded" })
+        .eq("order_id", orderId);
     }
 
     if (isFailed) {

@@ -64,8 +64,11 @@ class _CustomerPaymentSheetState extends State<CustomerPaymentSheet>
   bool _isSubmitting = false;
   bool _isSimulatingPayment = false;
   bool _isScanningVisual = false;
+  bool _isWaitingCashierValidation = false;
   bool _isVerifiedCelebration = false;
   bool _paymentCompleted = false;
+  bool _alreadyEmailedByWebhook = false;
+  String? _webhookEmailMessage;
   String _scanStatusText = 'Menunggu scan QRIS...';
 
   // Live Midtrans payment step state (Step 2)
@@ -79,6 +82,14 @@ class _CustomerPaymentSheetState extends State<CustomerPaymentSheet>
   Timer? _pollTimer;
   int _pollTick = 0;
   Duration _remaining = const Duration(minutes: 15);
+
+  bool get _isChargeExpired =>
+      _activeCharge != null &&
+      _activeCharge!.expiresAt != null &&
+      _remaining == Duration.zero &&
+      !_paymentCompleted &&
+      !_isWaitingCashierValidation &&
+      !_isVerifiedCelebration;
 
   static String _sanitizeDefaultName(String? raw) {
     if (raw == null || raw.trim().isEmpty) return '';
@@ -166,10 +177,28 @@ class _CustomerPaymentSheetState extends State<CustomerPaymentSheet>
     void updateRemaining() {
       if (!mounted) return;
       final expiry = charge.expiresAt;
-      if (expiry == null) return;
+      if (expiry == null) {
+        if (_remaining != const Duration(minutes: 15)) {
+          setState(() => _remaining = const Duration(minutes: 15));
+        }
+        return;
+      }
       final diff = expiry.difference(DateTime.now());
+      if (diff <= Duration.zero) {
+        _countdownTimer?.cancel();
+        _countdownTimer = null;
+        _scanAnimController.stop();
+        if (_remaining != Duration.zero || _isScanningVisual) {
+          setState(() {
+            _remaining = Duration.zero;
+            _isScanningVisual = false;
+            _scanStatusText = 'Waktu pembayaran kedaluwarsa';
+          });
+        }
+        return;
+      }
       setState(() {
-        _remaining = diff.isNegative ? Duration.zero : diff;
+        _remaining = diff;
       });
     }
 
@@ -190,15 +219,15 @@ class _CustomerPaymentSheetState extends State<CustomerPaymentSheet>
             record['payment_status']?.toString().toLowerCase() ?? '';
         final emailedAt = record['invoice_emailed_at'];
         if (status == 'paid') {
-          _onMidtransPaymentSettled(
+          _onPaymentReceivedWaitingCashier(
             order,
-            charge,
             alreadyEmailedByWebhook: emailedAt != null,
           );
         } else if (status == 'failed') {
           if (!mounted) return;
           _stopTimersAndRealtime();
           setState(() {
+            _isWaitingCashierValidation = false;
             _chargeError =
                 'Pembayaran dibatalkan atau kedaluwarsa. Silakan buat QRIS baru.';
           });
@@ -206,7 +235,7 @@ class _CustomerPaymentSheetState extends State<CustomerPaymentSheet>
       },
     );
 
-    // 2. Fast DB poll every 3s (bulletproof backup for camera scan) + Midtrans API check every 9s
+    // 2. Fast DB poll every 3s (bulletproof backup for camera scan & Kasir validation) + Midtrans API check every 9s
     _pollTimer = Timer.periodic(const Duration(seconds: 3), (_) async {
       if (!mounted || _paymentCompleted || _isSimulatingPayment) {
         return;
@@ -218,25 +247,60 @@ class _CustomerPaymentSheetState extends State<CustomerPaymentSheet>
           await MidtransPaymentService.instance.fetchPaymentRow(order.id);
       if (!mounted || _paymentCompleted || _isSimulatingPayment) return;
       final dbStatus = row?['payment_status']?.toString().toLowerCase() ?? '';
-      if (dbStatus == 'paid') {
-        await _onMidtransPaymentSettled(
+      if (dbStatus == 'paid' && !_isWaitingCashierValidation) {
+        _onPaymentReceivedWaitingCashier(
           order,
-          charge,
           alreadyEmailedByWebhook: row?['invoice_emailed_at'] != null,
         );
-        return;
-      }
-      if (dbStatus == 'failed') {
+      } else if (dbStatus == 'failed') {
         _stopTimersAndRealtime();
         setState(() {
+          _isWaitingCashierValidation = false;
           _chargeError =
               'Transaksi kedaluwarsa atau dibatalkan. Silakan buat ulang.';
         });
         return;
       }
 
-      // Every 3rd tick (~9s), also reconcile live Midtrans Core API status
-      if (_pollTick % 3 == 0 && charge.midtransOrderId != null) {
+      // Check if Cashier has validated the order in Kasir Antrean (`orders.status` moved out of menunggu_validasi)
+      try {
+        final orderCheck = await SupabaseService.instance.client
+            .from('orders')
+            .select('status')
+            .eq('id', order.id)
+            .limit(1);
+        if (!mounted || _paymentCompleted || _isSimulatingPayment) return;
+        if (orderCheck.isNotEmpty) {
+          final liveOrderStatus = OrderStatuses.normalize(
+            orderCheck.first['status']?.toString(),
+          );
+          if (liveOrderStatus != OrderStatuses.waitingValidation &&
+              liveOrderStatus != OrderStatuses.cancelled) {
+            await _onMidtransPaymentSettled(
+              order,
+              charge,
+              alreadyEmailedByWebhook:
+                  _alreadyEmailedByWebhook ||
+                  row?['invoice_emailed_at'] != null,
+              emailMessage: _webhookEmailMessage,
+            );
+            return;
+          }
+          if (liveOrderStatus == OrderStatuses.cancelled) {
+            _stopTimersAndRealtime();
+            setState(() {
+              _isWaitingCashierValidation = false;
+              _chargeError = 'Pesanan ditolak atau dibatalkan oleh kasir.';
+            });
+            return;
+          }
+        }
+      } catch (_) {}
+
+      // Every 3rd tick (~9s), reconcile live Midtrans Core API status while payment is still pending
+      if (!_isWaitingCashierValidation &&
+          _pollTick % 3 == 0 &&
+          charge.midtransOrderId != null) {
         final status = await MidtransPaymentService.instance.checkStatus(
           orderId: order.id,
           midtransOrderId: charge.midtransOrderId!,
@@ -244,21 +308,45 @@ class _CustomerPaymentSheetState extends State<CustomerPaymentSheet>
         );
         if (!mounted || _paymentCompleted || _isSimulatingPayment) return;
         if (status.isPaid) {
-          await _onMidtransPaymentSettled(
+          _onPaymentReceivedWaitingCashier(
             order,
-            charge,
             alreadyEmailedByWebhook: status.emailSent,
             emailMessage: status.emailMessage,
           );
         } else if (status.isFailed) {
           _stopTimersAndRealtime();
           setState(() {
+            _isWaitingCashierValidation = false;
             _chargeError =
                 'Transaksi Midtrans kedaluwarsa atau dibatalkan. Silakan buat ulang.';
           });
         }
       }
     });
+  }
+
+  void _onPaymentReceivedWaitingCashier(
+    OrderModel order, {
+    bool alreadyEmailedByWebhook = false,
+    String? emailMessage,
+  }) {
+    if (!mounted || _paymentCompleted) return;
+    _countdownTimer?.cancel();
+    _countdownTimer = null;
+    if (alreadyEmailedByWebhook) _alreadyEmailedByWebhook = true;
+    if (emailMessage != null && emailMessage.isNotEmpty) {
+      _webhookEmailMessage = emailMessage;
+    }
+    if (!_isWaitingCashierValidation) {
+      setState(() {
+        _isScanningVisual = false;
+        _isWaitingCashierValidation = true;
+        _scanStatusText = 'Pembayaran diterima. Menunggu validasi kasir...';
+      });
+      final orderProv = context.read<OrderProvider>();
+      orderProv.markOrderPaidLocally(order.id);
+      unawaited(orderProv.refreshOrders());
+    }
   }
 
   Future<void> _onMidtransPaymentSettled(
@@ -282,8 +370,9 @@ class _CustomerPaymentSheetState extends State<CustomerPaymentSheet>
     // Show clean green verified celebration briefly before opening Receipt dialog
     setState(() {
       _isScanningVisual = false;
+      _isWaitingCashierValidation = false;
       _isVerifiedCelebration = true;
-      _scanStatusText = 'Pembayaran Lunas! Membuka struk...';
+      _scanStatusText = 'Tervalidasi Kasir! Pesanan diproses dapur...';
     });
     _scanAnimController.stop();
 
@@ -324,7 +413,7 @@ class _CustomerPaymentSheetState extends State<CustomerPaymentSheet>
     if (widget.existingOrder == null) {
       cart.clearCart();
     }
-    orderProv.markOrderPaidLocally(order.id);
+    orderProv.markOrderValidatedLocally(order.id);
     unawaited(orderProv.refreshOrders());
 
     final rootNavigator = Navigator.of(context, rootNavigator: true);
@@ -346,73 +435,6 @@ class _CustomerPaymentSheetState extends State<CustomerPaymentSheet>
         initialEmailMessage: finalEmailMsg,
       );
     });
-  }
-
-  /// Triggered when user taps the QRIS (or VA card) in Sandbox mode:
-  /// plays a realistic animated laser scan, settles via Edge Function, and opens Receipt.
-  Future<void> _handleTapQrScan() async {
-    final order = _activeOrder;
-    final charge = _activeCharge;
-    if (order == null ||
-        charge == null ||
-        !charge.isSandbox ||
-        _isSimulatingPayment ||
-        _paymentCompleted) {
-      return;
-    }
-
-    setState(() {
-      _isSimulatingPayment = true;
-      _isScanningVisual = true;
-      _scanStatusText = charge.hasVa
-          ? 'Memverifikasi transfer Virtual Account...'
-          : 'Memindai kode QRIS...';
-    });
-
-    // Run realistic scan animation in parallel with real backend settlement
-    final settleFuture = MidtransPaymentService.instance.simulateSandboxPayment(
-      orderId: order.id,
-      midtransOrderId: charge.midtransOrderId ?? order.invoiceNumber,
-      customerEmail: _emailController.text.trim(),
-    );
-
-    await Future<void>.delayed(const Duration(milliseconds: 750));
-    if (mounted && !_paymentCompleted) {
-      setState(() {
-        _scanStatusText = 'Memverifikasi pembayaran...';
-      });
-    }
-
-    final minScanDelay = Future<void>.delayed(const Duration(milliseconds: 650));
-    final status = await settleFuture;
-    await minScanDelay;
-
-    if (!mounted) return;
-    if (status.isPaid) {
-      await _onMidtransPaymentSettled(
-        order,
-        charge,
-        alreadyEmailedByWebhook: status.emailSent,
-        emailMessage: status.emailMessage,
-      );
-      return;
-    }
-
-    setState(() {
-      _isSimulatingPayment = false;
-      _isScanningVisual = false;
-      _scanStatusText = charge.hasVa
-          ? 'Menunggu pembayaran Virtual Account...'
-          : 'Menunggu scan pembayaran QRIS...';
-    });
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(
-          status.errorMessage ?? 'Gagal memverifikasi pembayaran. Coba lagi.',
-        ),
-        backgroundColor: AppColors.berryRed,
-      ),
-    );
   }
 
   Future<void> _retryMidtransCharge() async {
@@ -1019,31 +1041,45 @@ class _CustomerPaymentSheetState extends State<CustomerPaymentSheet>
                       ],
                     ),
                   ),
-                  if (charge != null && _chargeError == null)
+                  if (charge != null &&
+                      _chargeError == null &&
+                      !_isWaitingCashierValidation)
                     Container(
                       padding: const EdgeInsets.symmetric(
                         horizontal: 10,
                         vertical: 5,
                       ),
                       decoration: BoxDecoration(
-                        color: const Color(0xFFFEF3C7),
+                        color: (_isChargeExpired || _remaining.inSeconds <= 60)
+                            ? const Color(0xFFFEE2E2)
+                            : const Color(0xFFFEF3C7),
                         borderRadius: BorderRadius.circular(999),
                       ),
                       child: Row(
                         mainAxisSize: MainAxisSize.min,
                         children: [
-                          const Icon(
-                            Icons.timer_outlined,
+                          Icon(
+                            _isChargeExpired
+                                ? Icons.timer_off_outlined
+                                : Icons.timer_outlined,
                             size: 14,
-                            color: Color(0xFF92400E),
+                            color:
+                                (_isChargeExpired || _remaining.inSeconds <= 60)
+                                    ? AppColors.berryRed
+                                    : const Color(0xFF92400E),
                           ),
                           const SizedBox(width: 4),
                           Text(
-                            _formatCountdown(_remaining),
+                            _isChargeExpired
+                                ? 'Kedaluwarsa'
+                                : _formatCountdown(_remaining),
                             style: GoogleFonts.plusJakartaSans(
                               fontSize: 12,
                               fontWeight: FontWeight.w800,
-                              color: const Color(0xFF92400E),
+                              color: (_isChargeExpired ||
+                                      _remaining.inSeconds <= 60)
+                                  ? AppColors.berryRed
+                                  : const Color(0xFF92400E),
                             ),
                           ),
                         ],
@@ -1055,8 +1091,10 @@ class _CustomerPaymentSheetState extends State<CustomerPaymentSheet>
 
             const SizedBox(height: 16),
 
-            // Error State (e.g. Edge Function not deployed yet or expired)
-            if (_chargeError != null) ...[
+            // Waiting for Cashier Validation State (Payment received, awaiting Kasir approval)
+            if (_isWaitingCashierValidation && !_isVerifiedCelebration) ...[
+              _buildWaitingCashierValidationCard(order),
+            ] else if (_chargeError != null) ...[
               Container(
                 width: double.infinity,
                 padding: const EdgeInsets.all(16),
@@ -1161,7 +1199,7 @@ class _CustomerPaymentSheetState extends State<CustomerPaymentSheet>
                     const SizedBox(height: 6),
                     Text(
                       charge.isSandbox
-                          ? 'Arahkan kamera HP ke QRIS di atas atau ketuk kode QR untuk memindai. Struk & email invoice terbuka otomatis setelah lunas.'
+                          ? 'Kode QR di atas adalah QRIS resmi Midtrans Sandbox (EMVCo). Validasi pembayaran lewat Simulator Resmi Midtrans atau validasi Kasir.'
                           : 'Scan QRIS di atas dengan GoPay, OVO, Dana, ShopeePay, atau Mobile Banking. Struk & email invoice terbuka otomatis setelah lunas.',
                       textAlign: TextAlign.center,
                       style: GoogleFonts.plusJakartaSans(
@@ -1170,78 +1208,116 @@ class _CustomerPaymentSheetState extends State<CustomerPaymentSheet>
                         color: const Color(0xFF8C7769),
                       ),
                     ),
-                  ],
-                ),
-              ),
-            ] else if (charge != null && charge.hasVa) ...[
-              // Live Midtrans Virtual Account Display (tappable in Sandbox to simulate payment)
-              GestureDetector(
-                onTap: charge.isSandbox ? _handleTapQrScan : null,
-                child: Container(
-                  width: double.infinity,
-                  padding: const EdgeInsets.all(18),
-                  decoration: BoxDecoration(
-                    color: const Color(0xFFFAF6F2),
-                    borderRadius: BorderRadius.circular(20),
-                    border: Border.all(
-                      color: _isScanningVisual || _isVerifiedCelebration
-                          ? AppColors.matchaGreen
-                          : const Color(0xFFEADBCE),
-                      width: 1.5,
-                    ),
-                  ),
-                  child: Column(
-                    children: [
-                      Text(
-                        'VIRTUAL ACCOUNT ${charge.bankName ?? _selectedBank.toUpperCase()}',
-                        style: GoogleFonts.plusJakartaSans(
-                          fontSize: 12,
-                          fontWeight: FontWeight.w800,
-                          letterSpacing: 0.7,
-                          color: AppColors.figmaCoffee,
-                        ),
-                      ),
-                      const SizedBox(height: 10),
-                      SelectableText(
-                        charge.vaNumber!,
-                        style: GoogleFonts.plusJakartaSans(
-                          fontSize: 22,
-                          fontWeight: FontWeight.w900,
-                          letterSpacing: 1.4,
-                          color: AppColors.figmaCoffee,
-                        ),
-                      ),
+                    if (charge.isSandbox &&
+                        charge.qrUrl != null &&
+                        !_isChargeExpired) ...[
                       const SizedBox(height: 10),
                       OutlinedButton.icon(
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: AppColors.figmaCoffee,
+                          side: const BorderSide(color: Color(0xFFD6C2B2)),
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 12,
+                            vertical: 8,
+                          ),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                        ),
                         onPressed: () async {
                           await Clipboard.setData(
-                            ClipboardData(text: charge.vaNumber!),
+                            ClipboardData(text: charge.qrUrl!),
                           );
                           if (!mounted) return;
                           ScaffoldMessenger.of(context).showSnackBar(
                             const SnackBar(
-                              content:
-                                  Text('Nomor Virtual Account berhasil disalin.'),
+                              content: Text(
+                                'URL QR Midtrans disalin! Tempel di simulator.sandbox.midtrans.com/v2/qris/index → Scan QR → Pay.',
+                              ),
                               backgroundColor: AppColors.figmaCoffee,
+                              duration: Duration(seconds: 4),
                             ),
                           );
                         },
-                        icon: const Icon(Icons.copy_rounded, size: 16),
-                        label: const Text('Salin Nomor VA'),
-                      ),
-                      const SizedBox(height: 10),
-                      Text(
-                        charge.isSandbox
-                            ? 'Transfer sebesar ${formatRupiah(charge.grossAmount)} atau ketuk kartu VA ini untuk simulasi pembayaran otomatis.'
-                            : 'Transfer tepat sebesar ${formatRupiah(charge.grossAmount)}. Status akan otomatis Lunas & invoice langsung dikirim ke email kamu.',
-                        textAlign: TextAlign.center,
-                        style: GoogleFonts.plusJakartaSans(
-                          fontSize: 11.5,
-                          color: const Color(0xFF8C7769),
+                        icon: const Icon(Icons.copy_rounded, size: 15),
+                        label: Text(
+                          'Salin URL QR (Simulator Resmi Midtrans)',
+                          style: GoogleFonts.plusJakartaSans(
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w700,
+                          ),
                         ),
                       ),
                     ],
+                  ],
+                ),
+              ),
+            ] else if (charge != null && charge.hasVa) ...[
+              // Live Midtrans Virtual Account Display
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.all(18),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFFAF6F2),
+                  borderRadius: BorderRadius.circular(20),
+                  border: Border.all(
+                    color: _isScanningVisual || _isVerifiedCelebration
+                        ? AppColors.matchaGreen
+                        : const Color(0xFFEADBCE),
+                    width: 1.5,
                   ),
+                ),
+                child: Column(
+                  children: [
+                    Text(
+                      'VIRTUAL ACCOUNT ${charge.bankName ?? _selectedBank.toUpperCase()}',
+                      style: GoogleFonts.plusJakartaSans(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w800,
+                        letterSpacing: 0.7,
+                        color: AppColors.figmaCoffee,
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    SelectableText(
+                      charge.vaNumber!,
+                      style: GoogleFonts.plusJakartaSans(
+                        fontSize: 22,
+                        fontWeight: FontWeight.w900,
+                        letterSpacing: 1.4,
+                        color: AppColors.figmaCoffee,
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    OutlinedButton.icon(
+                      onPressed: () async {
+                        await Clipboard.setData(
+                          ClipboardData(text: charge.vaNumber!),
+                        );
+                        if (!mounted) return;
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          const SnackBar(
+                            content:
+                                Text('Nomor Virtual Account berhasil disalin.'),
+                            backgroundColor: AppColors.figmaCoffee,
+                          ),
+                        );
+                      },
+                      icon: const Icon(Icons.copy_rounded, size: 16),
+                      label: const Text('Salin Nomor VA'),
+                    ),
+                    const SizedBox(height: 10),
+                    Text(
+                      charge.isSandbox
+                          ? 'Salin Nomor VA di atas lalu bayar lewat simulator.sandbox.midtrans.com untuk memicu Webhook resmi Midtrans.'
+                          : 'Transfer tepat sebesar ${formatRupiah(charge.grossAmount)}. Status akan otomatis Lunas & invoice langsung dikirim ke email kamu.',
+                      textAlign: TextAlign.center,
+                      style: GoogleFonts.plusJakartaSans(
+                        fontSize: 11.5,
+                        color: const Color(0xFF8C7769),
+                      ),
+                    ),
+                  ],
                 ),
               ),
             ],
@@ -1277,33 +1353,176 @@ class _CustomerPaymentSheetState extends State<CustomerPaymentSheet>
     );
   }
 
-  Widget _buildInteractiveQrScannerBox(MidtransChargeResult charge) {
-    final qrData = (charge.isSandbox &&
-            charge.sandboxScanUrl != null &&
-            charge.sandboxScanUrl!.trim().isNotEmpty)
-        ? charge.sandboxScanUrl!.trim()
-        : (charge.qrString ?? '').trim();
+  Widget _buildWaitingCashierValidationCard(OrderModel order) {
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(20),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(22),
+        border: Border.all(color: const Color(0xFFA7F3D0), width: 1.6),
+        boxShadow: [
+          BoxShadow(
+            color: AppColors.matchaGreen.withOpacity(0.08),
+            blurRadius: 16,
+            offset: const Offset(0, 6),
+          ),
+        ],
+      ),
+      child: Column(
+        children: [
+          Container(
+            width: 64,
+            height: 64,
+            decoration: const BoxDecoration(
+              color: Color(0xFFECFDF5),
+              shape: BoxShape.circle,
+            ),
+            child: const Icon(
+              Icons.verified_user_rounded,
+              color: AppColors.matchaGreen,
+              size: 34,
+            ),
+          ),
+          const SizedBox(height: 14),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
+            decoration: BoxDecoration(
+              color: const Color(0xFFECFDF5),
+              borderRadius: BorderRadius.circular(999),
+              border: Border.all(color: const Color(0xFFA7F3D0)),
+            ),
+            child: Text(
+              'PEMBAYARAN DITERIMA',
+              style: GoogleFonts.plusJakartaSans(
+                fontSize: 11,
+                fontWeight: FontWeight.w800,
+                letterSpacing: 0.6,
+                color: const Color(0xFF065F46),
+              ),
+            ),
+          ),
+          const SizedBox(height: 12),
+          Text(
+            'Menunggu Validasi Kasir',
+            textAlign: TextAlign.center,
+            style: GoogleFonts.plusJakartaSans(
+              fontSize: 18,
+              fontWeight: FontWeight.w900,
+              color: AppColors.figmaCoffee,
+            ),
+          ),
+          const SizedBox(height: 6),
+          Text(
+            'Dana sebesar ${formatRupiah(order.totalAmount)} telah tercatat masuk. Kasir sedang memverifikasi pembayaran kamu sebelum pesanan diteruskan ke dapur.',
+            textAlign: TextAlign.center,
+            style: GoogleFonts.plusJakartaSans(
+              fontSize: 12.5,
+              height: 1.45,
+              color: const Color(0xFF6B5648),
+            ),
+          ),
+          const SizedBox(height: 18),
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.all(14),
+            decoration: BoxDecoration(
+              color: const Color(0xFFFAF6F2),
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(color: const Color(0xFFEADBCE)),
+            ),
+            child: Column(
+              children: [
+                _buildValidationStepRow(
+                  icon: Icons.check_circle_rounded,
+                  color: AppColors.matchaGreen,
+                  title: '1. Pembayaran Lunas Diterima',
+                  subtitle: 'Transaksi terverifikasi di sistem pembayaran',
+                ),
+                const SizedBox(height: 10),
+                _buildValidationStepRow(
+                  icon: Icons.hourglass_top_rounded,
+                  color: const Color(0xFFB45309),
+                  title: '2. Validasi oleh Kasir',
+                  subtitle: 'Kasir sedang memeriksa & menyetujui pesanan',
+                  isActive: true,
+                ),
+                const SizedBox(height: 10),
+                _buildValidationStepRow(
+                  icon: Icons.soup_kitchen_outlined,
+                  color: const Color(0xFF9E8E82),
+                  title: '3. Pesanan Diproses Dapur',
+                  subtitle: 'Struk terbuka otomatis setelah disetujui kasir',
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
 
-    final frameColor = (_isScanningVisual || _isVerifiedCelebration)
-        ? AppColors.matchaGreen
-        : AppColors.figmaCoffee;
+  Widget _buildValidationStepRow({
+    required IconData icon,
+    required Color color,
+    required String title,
+    required String subtitle,
+    bool isActive = false,
+  }) {
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Icon(icon, size: 18, color: color),
+        const SizedBox(width: 10),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                title,
+                style: GoogleFonts.plusJakartaSans(
+                  fontSize: 12.5,
+                  fontWeight: isActive ? FontWeight.w800 : FontWeight.w700,
+                  color: isActive
+                      ? const Color(0xFF92400E)
+                      : AppColors.figmaCoffee,
+                ),
+              ),
+              Text(
+                subtitle,
+                style: GoogleFonts.plusJakartaSans(
+                  fontSize: 11,
+                  color: const Color(0xFF8C7769),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildInteractiveQrScannerBox(MidtransChargeResult charge) {
+    // Always render 100% genuine Midtrans EMVCo qr_string (never a fake GitHub redirect!)
+    final qrData = (charge.qrString ?? '').trim();
+
+    final isExpired = _isChargeExpired;
+    final frameColor = isExpired
+        ? AppColors.berryRed
+        : (_isScanningVisual || _isVerifiedCelebration)
+            ? AppColors.matchaGreen
+            : AppColors.figmaCoffee;
 
     const double boxSize = 236;
     const double qrSize = 204;
 
-    return MouseRegion(
-      cursor: charge.isSandbox
-          ? SystemMouseCursors.click
-          : SystemMouseCursors.basic,
-      child: GestureDetector(
-        onTap: charge.isSandbox ? _handleTapQrScan : null,
-        child: SizedBox(
-          width: boxSize,
-          height: boxSize,
-          child: Stack(
-            alignment: Alignment.center,
-            children: [
-              // Clean white QR container
+    return SizedBox(
+      width: boxSize,
+      height: boxSize,
+      child: Stack(
+        alignment: Alignment.center,
+        children: [
+              // Clean white QR container (dimmed when expired so stale QR cannot be scanned)
               Container(
                 width: boxSize - 10,
                 height: boxSize - 10,
@@ -1312,33 +1531,38 @@ class _CustomerPaymentSheetState extends State<CustomerPaymentSheet>
                   color: Colors.white,
                   borderRadius: BorderRadius.circular(18),
                   border: Border.all(
-                    color: _isVerifiedCelebration
-                        ? AppColors.matchaGreen
-                        : const Color(0xFFEADBCE),
-                    width: _isVerifiedCelebration ? 2 : 1,
+                    color: isExpired
+                        ? const Color(0xFFFECACA)
+                        : _isVerifiedCelebration
+                            ? AppColors.matchaGreen
+                            : const Color(0xFFEADBCE),
+                    width: (_isVerifiedCelebration || isExpired) ? 2 : 1,
                   ),
                 ),
-                child: qrData.isNotEmpty
-                    ? QrImageView(
-                        data: qrData,
-                        version: QrVersions.auto,
-                        size: qrSize,
-                        backgroundColor: Colors.white,
-                      )
-                    : (charge.qrUrl != null
-                        ? ClipRRect(
-                            borderRadius: BorderRadius.circular(12),
-                            child: Image.network(
-                              charge.qrUrl!,
-                              width: qrSize,
-                              height: qrSize,
-                              fit: BoxFit.contain,
-                              errorBuilder: (_, __, ___) => const Center(
-                                child: Text('Gagal memuat QRIS Midtrans'),
+                child: Opacity(
+                  opacity: isExpired ? 0.14 : 1.0,
+                  child: qrData.isNotEmpty
+                      ? QrImageView(
+                          data: qrData,
+                          version: QrVersions.auto,
+                          size: qrSize,
+                          backgroundColor: Colors.white,
+                        )
+                      : (charge.qrUrl != null
+                          ? ClipRRect(
+                              borderRadius: BorderRadius.circular(12),
+                              child: Image.network(
+                                charge.qrUrl!,
+                                width: qrSize,
+                                height: qrSize,
+                                fit: BoxFit.contain,
+                                errorBuilder: (_, __, ___) => const Center(
+                                  child: Text('Gagal memuat QRIS Midtrans'),
+                                ),
                               ),
-                            ),
-                          )
-                        : const SizedBox.shrink()),
+                            )
+                          : const SizedBox.shrink()),
+                ),
               ),
 
               // Minimalist scanner corner brackets
@@ -1411,6 +1635,89 @@ class _CustomerPaymentSheetState extends State<CustomerPaymentSheet>
                   ),
                 ),
 
+              // Locked expired QR overlay with 1-tap regenerate action
+              if (isExpired && !_isVerifiedCelebration)
+                Container(
+                  width: boxSize - 14,
+                  height: boxSize - 14,
+                  padding: const EdgeInsets.symmetric(horizontal: 14),
+                  decoration: BoxDecoration(
+                    color: Colors.white.withOpacity(0.92),
+                    borderRadius: BorderRadius.circular(16),
+                  ),
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      Container(
+                        width: 48,
+                        height: 48,
+                        decoration: const BoxDecoration(
+                          color: Color(0xFFFEE2E2),
+                          shape: BoxShape.circle,
+                        ),
+                        child: const Icon(
+                          Icons.timer_off_rounded,
+                          color: AppColors.berryRed,
+                          size: 26,
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      Text(
+                        'QRIS Kedaluwarsa',
+                        textAlign: TextAlign.center,
+                        style: GoogleFonts.plusJakartaSans(
+                          fontSize: 14,
+                          fontWeight: FontWeight.w900,
+                          color: AppColors.berryRed,
+                        ),
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        'Batas waktu 15 menit habis.\nBuat kode baru untuk membayar.',
+                        textAlign: TextAlign.center,
+                        style: GoogleFonts.plusJakartaSans(
+                          fontSize: 11,
+                          height: 1.35,
+                          color: const Color(0xFF7F1D1D),
+                        ),
+                      ),
+                      const SizedBox(height: 10),
+                      SizedBox(
+                        height: 36,
+                        child: ElevatedButton.icon(
+                          style: ElevatedButton.styleFrom(
+                            backgroundColor: AppColors.figmaCoffee,
+                            foregroundColor: Colors.white,
+                            elevation: 0,
+                            padding: const EdgeInsets.symmetric(horizontal: 14),
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(12),
+                            ),
+                          ),
+                          onPressed: _isSubmitting ? null : _retryMidtransCharge,
+                          icon: _isSubmitting
+                              ? const SizedBox(
+                                  width: 14,
+                                  height: 14,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2,
+                                    color: Colors.white,
+                                  ),
+                                )
+                              : const Icon(Icons.refresh_rounded, size: 16),
+                          label: Text(
+                            _isSubmitting ? 'Memuat...' : 'Buat QRIS Baru',
+                            style: GoogleFonts.plusJakartaSans(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w800,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+
               // Brief verified green checkmark overlay upon settlement
               if (_isVerifiedCelebration)
                 IgnorePointer(
@@ -1452,9 +1759,7 @@ class _CustomerPaymentSheetState extends State<CustomerPaymentSheet>
                 ),
             ],
           ),
-        ),
-      ),
-    );
+        );
   }
 
   Widget _buildLiveMidtransFooter() {
@@ -1477,7 +1782,71 @@ class _CustomerPaymentSheetState extends State<CustomerPaymentSheet>
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            if (_activeCharge != null && _chargeError == null)
+            if (_isWaitingCashierValidation && !_isVerifiedCelebration)
+              SizedBox(
+                width: double.infinity,
+                height: 48,
+                child: OutlinedButton.icon(
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: AppColors.figmaCoffee,
+                    side: const BorderSide(
+                      color: AppColors.figmaCoffee,
+                      width: 1.4,
+                    ),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(16),
+                    ),
+                  ),
+                  onPressed: () {
+                    Navigator.pop(context);
+                    widget.onOrderSuccess();
+                  },
+                  icon: const Icon(Icons.receipt_long_rounded, size: 18),
+                  label: Text(
+                    'Pantau Status di Tab Pesanan',
+                    style: GoogleFonts.plusJakartaSans(
+                      fontSize: 13.5,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                ),
+              )
+            else if (_activeCharge != null && _chargeError == null && _isChargeExpired)
+              SizedBox(
+                width: double.infinity,
+                height: 48,
+                child: ElevatedButton.icon(
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: AppColors.figmaCoffee,
+                    foregroundColor: Colors.white,
+                    elevation: 0,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(16),
+                    ),
+                  ),
+                  onPressed: _isSubmitting ? null : _retryMidtransCharge,
+                  icon: _isSubmitting
+                      ? const SizedBox(
+                          width: 18,
+                          height: 18,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2,
+                            color: Colors.white,
+                          ),
+                        )
+                      : const Icon(Icons.refresh_rounded, size: 19),
+                  label: Text(
+                    _isSubmitting
+                        ? 'Membuat Kode Pembayaran Baru...'
+                        : 'Waktu Habis • Buat Kode Pembayaran Baru',
+                    style: GoogleFonts.plusJakartaSans(
+                      fontSize: 13.5,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                ),
+              )
+            else if (_activeCharge != null && _chargeError == null)
               AnimatedContainer(
                 duration: const Duration(milliseconds: 220),
                 width: double.infinity,

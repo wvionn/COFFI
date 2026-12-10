@@ -32,18 +32,28 @@ class KasirMainScreen extends StatefulWidget {
 class _KasirMainScreenState extends State<KasirMainScreen> {
   int _navIndex =
       1; // 0: Beranda Kasir, 1: Kasir POS, 2: Antrean, 3: Laporan, 4: Pengaturan
-  String _selectedCategoryName = 'Semua';
+  String? _selectedCategoryId; // null = Semua
+  late TextEditingController _searchController;
   bool _shown24HourPrompt = false;
 
   @override
   void initState() {
     super.initState();
+    _searchController = TextEditingController(
+      text: context.read<MenuProvider>().searchQuery,
+    );
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _checkShift24Hours();
       if (mounted) {
         context.read<OrderProvider>().refreshOrders();
       }
     });
+  }
+
+  @override
+  void dispose() {
+    _searchController.dispose();
+    super.dispose();
   }
 
   Future<void> _checkShift24Hours() async {
@@ -185,21 +195,22 @@ class _KasirMainScreenState extends State<KasirMainScreen> {
         .where((o) => !o.isCancelled && !o.isCompleted)
         .length;
 
-    // Filter products based on selected category pill
-    List<ProductModel> displayedProducts = menu.filteredProducts;
-    if (_selectedCategoryName != 'Semua' && menu.categories.isNotEmpty) {
-      displayedProducts = displayedProducts.where((p) {
-        final cat = menu.categories.firstWhere(
-          (c) => c.id == p.categoryId,
-          orElse: () => menu.categories.first,
-        );
-        return cat.name.toLowerCase().contains(
-              _selectedCategoryName.toLowerCase(),
-            ) ||
-            _selectedCategoryName.toLowerCase().contains(
-              cat.name.toLowerCase(),
-            );
-      }).toList();
+    final activeCategories = menu.categories
+        .where((c) => c.isActive)
+        .toList();
+    final effectiveCategoryId = (_selectedCategoryId != null &&
+            activeCategories.any((c) => c.id == _selectedCategoryId))
+        ? _selectedCategoryId
+        : null;
+
+    // Filter products based on exact selected category ID (no broken fuzzy substring matching)
+    List<ProductModel> displayedProducts = menu.filteredProducts
+        .where((p) => p.isActive)
+        .toList();
+    if (effectiveCategoryId != null) {
+      displayedProducts = displayedProducts
+          .where((p) => p.categoryId == effectiveCategoryId)
+          .toList();
     }
 
     return Scaffold(
@@ -336,7 +347,11 @@ class _KasirMainScreenState extends State<KasirMainScreen> {
                               ],
                             ),
                             child: TextField(
-                              onChanged: (val) => menu.setSearchQuery(val),
+                              controller: _searchController,
+                              onChanged: (val) {
+                                menu.setSearchQuery(val);
+                                setState(() {});
+                              },
                               style: GoogleFonts.plusJakartaSans(
                                 fontSize: 14,
                                 color: AppColors.textPrimary,
@@ -353,6 +368,21 @@ class _KasirMainScreenState extends State<KasirMainScreen> {
                                   color: AppColors.textMuted,
                                   size: 22,
                                 ),
+                                suffixIcon: _searchController.text.isNotEmpty
+                                    ? IconButton(
+                                        tooltip: 'Hapus pencarian',
+                                        icon: const Icon(
+                                          Icons.close_rounded,
+                                          size: 18,
+                                          color: AppColors.textMuted,
+                                        ),
+                                        onPressed: () {
+                                          _searchController.clear();
+                                          menu.setSearchQuery('');
+                                          setState(() {});
+                                        },
+                                      )
+                                    : null,
                                 border: InputBorder.none,
                                 contentPadding: const EdgeInsets.symmetric(
                                   horizontal: 16,
@@ -397,29 +427,25 @@ class _KasirMainScreenState extends State<KasirMainScreen> {
                     ),
                   ),
 
-                  // Horizontal Category Chips
+                  // Horizontal Category Chips (Dynamic from Database)
                   SizedBox(
                     height: 40,
                     child: ListView(
                       scrollDirection: Axis.horizontal,
                       padding: const EdgeInsets.symmetric(horizontal: 18),
                       children: [
-                        _buildPillChip('Semua'),
-                        _buildPillChip('Makanan'),
-                        _buildPillChip('Minuman'),
-                        _buildPillChip('Snack'),
-                        _buildPillChip('Promo'),
-                        // Dynamic categories from database if available
-                        ...menu.categories
-                            .where(
-                              (c) => ![
-                                'Makanan',
-                                'Minuman',
-                                'Snack',
-                                'Promo',
-                              ].contains(c.name),
-                            )
-                            .map((c) => _buildPillChip(c.name)),
+                        _buildPillChip(
+                          label: 'Semua',
+                          categoryId: null,
+                          activeCategoryId: effectiveCategoryId,
+                        ),
+                        ...activeCategories.map(
+                          (c) => _buildPillChip(
+                            label: c.name,
+                            categoryId: c.id,
+                            activeCategoryId: effectiveCategoryId,
+                          ),
+                        ),
                       ],
                     ),
                   ),
@@ -539,6 +565,9 @@ class _KasirMainScreenState extends State<KasirMainScreen> {
                                 Navigator.push(
                                   context,
                                   MaterialPageRoute(
+                                    settings: const RouteSettings(
+                                      name: '/kasir-cart',
+                                    ),
                                     builder: (_) => const CartCheckoutScreen(),
                                   ),
                                 );
@@ -657,17 +686,20 @@ class _KasirMainScreenState extends State<KasirMainScreen> {
     );
   }
 
-  // Horizontal Category Pill Item (Matching Image 2)
-  Widget _buildPillChip(String label) {
-    final isSelected =
-        _selectedCategoryName.toLowerCase() == label.toLowerCase();
+  // Horizontal Category Pill Item
+  Widget _buildPillChip({
+    required String label,
+    required String? categoryId,
+    required String? activeCategoryId,
+  }) {
+    final isSelected = activeCategoryId == categoryId;
     return Padding(
       padding: const EdgeInsets.only(right: 8),
       child: InkWell(
         borderRadius: BorderRadius.circular(20),
         onTap: () {
           setState(() {
-            _selectedCategoryName = label;
+            _selectedCategoryId = categoryId;
           });
         },
         child: Container(

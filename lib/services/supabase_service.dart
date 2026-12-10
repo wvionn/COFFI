@@ -315,16 +315,25 @@ class SupabaseService {
 
               final newRecord = payload.newRecord;
               final oid = newRecord['id']?.toString() ?? '';
+              final previousCachedOrder = oid.isNotEmpty
+                  ? _syncStore.getOrderById(oid)
+                  : null;
+              final previousCachedStatus =
+                  previousCachedOrder?.normalizedStatus ?? '';
 
-              // Preserve cached items immediately when UPDATE payload arrives without order_items
+              // Preserve cached items & payment metadata immediately when UPDATE payload arrives
               if (payload.eventType == PostgresChangeEvent.update &&
                   oid.isNotEmpty) {
-                final existing = _syncStore.getOrderById(oid);
-                if (existing != null && existing.isSynced == 1) {
+                if (previousCachedOrder != null &&
+                    previousCachedOrder.isSynced == 1) {
                   final patched = OrderModel.fromMap(
                     newRecord,
-                    items: existing.items,
-                    paymentMethod: existing.paymentMethod,
+                    items: previousCachedOrder.items,
+                    paymentMethod: previousCachedOrder.paymentMethod,
+                    paymentStatus: previousCachedOrder.paymentStatus,
+                    midtransOrderId: previousCachedOrder.midtransOrderId,
+                    paymentReference: previousCachedOrder.paymentReference,
+                    paidAt: previousCachedOrder.paidAt,
                   );
                   await _syncStore.upsertOrder(patched, isSynced: 1);
                   _ordersStreamController.add(_collectMergedLocalOrders());
@@ -338,17 +347,22 @@ class SupabaseService {
                 final fullOrder =
                     _syncStore.getOrderById(oid) ??
                     OrderModel.fromMap(newRecord);
-                if (!fullOrder.isCancelled && !fullOrder.isCompleted) {
+                // Only alert Kitchen KDS when the order is already validated (e.g. POS walk-in),
+                // never for unvalidated `menunggu_validasi` orders.
+                if (fullOrder.isPending || fullOrder.isProcessing) {
                   _newOrderAlertController.add(fullOrder);
                 }
               } else if (payload.eventType == PostgresChangeEvent.update) {
-                final oldStatus = OrderStatuses.normalize(
+                final oldPayloadStatus = OrderStatuses.normalize(
                   payload.oldRecord['status']?.toString(),
                 );
+                final wasWaitingValidation =
+                    oldPayloadStatus == OrderStatuses.waitingValidation ||
+                    previousCachedStatus == OrderStatuses.waitingValidation;
                 final fullOrder =
                     _syncStore.getOrderById(oid) ??
                     OrderModel.fromMap(newRecord);
-                if (oldStatus == OrderStatuses.waitingValidation &&
+                if (wasWaitingValidation &&
                     (fullOrder.isPending || fullOrder.isProcessing)) {
                   _newOrderAlertController.add(fullOrder);
                 }
@@ -2129,22 +2143,50 @@ class SupabaseService {
             .toList();
 
         final Map<String, String> paymentByOrderId = {};
-        final Set<String> paidOrderIds = {};
+        final Map<String, String> paymentStatusByOrderId = {};
+        final Map<String, String> midtransOrderIdByOrderId = {};
+        final Map<String, String> paymentRefByOrderId = {};
+        final Map<String, DateTime> paidAtByOrderId = {};
         if (orderIds.isNotEmpty) {
           try {
-            final paymentsData = await client
-                .from('payments')
-                .select('order_id, payment_method, payment_status')
-                .inFilter('order_id', orderIds);
-            for (final p in (paymentsData as List)) {
+            List<dynamic> paymentsData;
+            try {
+              paymentsData = await client
+                  .from('payments')
+                  .select(
+                    'order_id, payment_method, payment_status, midtrans_order_id, reference_number, paid_at',
+                  )
+                  .inFilter('order_id', orderIds);
+            } catch (_) {
+              paymentsData = await client
+                  .from('payments')
+                  .select('order_id, payment_method, payment_status')
+                  .inFilter('order_id', orderIds);
+            }
+            for (final p in paymentsData) {
               final oid = p['order_id']?.toString();
+              if (oid == null || oid.isEmpty) continue;
               final method = p['payment_method']?.toString().toLowerCase();
               final pStatus = p['payment_status']?.toString().toLowerCase();
-              if (oid != null && method != null && method.isNotEmpty) {
+              final mtId = p['midtrans_order_id']?.toString();
+              final refNum = p['reference_number']?.toString();
+              final rawPaidAt = p['paid_at'];
+              if (method != null && method.isNotEmpty) {
                 paymentByOrderId[oid] = method;
               }
-              if (oid != null && pStatus == 'paid') {
-                paidOrderIds.add(oid);
+              if (pStatus != null && pStatus.isNotEmpty) {
+                paymentStatusByOrderId[oid] = pStatus;
+              }
+              if (mtId != null && mtId.trim().isNotEmpty) {
+                midtransOrderIdByOrderId[oid] = mtId.trim();
+              }
+              if (refNum != null && refNum.trim().isNotEmpty) {
+                paymentRefByOrderId[oid] = refNum.trim();
+              }
+              if (rawPaidAt != null) {
+                paidAtByOrderId[oid] = OrderModel.parseTimestampToLocal(
+                  rawPaidAt,
+                );
               }
             }
           } catch (payErr) {
@@ -2235,15 +2277,15 @@ class SupabaseService {
 
         final List<OrderModel> remoteOrders = orderRows.map((o) {
           final oid = o['id']?.toString() ?? '';
-          final order = OrderModel.fromMap(
+          return OrderModel.fromMap(
             o,
             items: itemsByOrderId[oid],
             paymentMethod: paymentByOrderId[oid],
+            paymentStatus: paymentStatusByOrderId[oid],
+            midtransOrderId: midtransOrderIdByOrderId[oid],
+            paymentReference: paymentRefByOrderId[oid],
+            paidAt: paidAtByOrderId[oid],
           );
-          if (paidOrderIds.contains(oid) && order.isWaitingValidation) {
-            return order.copyWith(status: OrderStatuses.pending);
-          }
-          return order;
         }).toList();
 
         return await _reconcilePulledOrders(remoteOrders);
@@ -2272,6 +2314,7 @@ class SupabaseService {
     required String paymentMethod, // 'cash', 'qris', 'transfer'
     required double amountPaid,
     required double changeAmount,
+    String? referenceNumber,
     String? generalNotes,
     String initialStatus = OrderStatuses.pending,
     String? initialPaymentStatus,
@@ -2311,20 +2354,41 @@ class SupabaseService {
           "📍 [DELIVERY] Alamat: $deliveryAddress | HP: ${customerPhone ?? '-'}${generalNotes != null && generalNotes.isNotEmpty ? ' | Catatan: $generalNotes' : ''}";
     }
 
-    final resolvedRemoteUid = await _resolveRemoteCustomerUuid(
-      explicitCustomerId: customerId,
-      customerEmail: AuthService.instance.currentProfile?.email,
-    );
+    final isWalkInPosOrder =
+        cashierId != null && cashierId.trim().isNotEmpty;
+    final resolvedRemoteUid = isWalkInPosOrder && (customerId == null || customerId.trim().isEmpty)
+        ? null
+        : await _resolveRemoteCustomerUuid(
+            explicitCustomerId: customerId,
+            customerEmail: isWalkInPosOrder
+                ? customerEmail
+                : AuthService.instance.currentProfile?.email,
+          );
     final effectiveCustomerId =
         resolvedRemoteUid ??
         ((customerId != null && customerId.trim().isNotEmpty)
             ? customerId.trim()
-            : AuthService.instance.currentProfile?.id);
+            : (isWalkInPosOrder
+                  ? null
+                  : AuthService.instance.currentProfile?.id));
 
     final effectiveCustomerEmail =
         (customerEmail != null && customerEmail.trim().isNotEmpty)
         ? customerEmail.trim().toLowerCase()
-        : AuthService.instance.currentProfile?.email?.trim().toLowerCase();
+        : (isWalkInPosOrder
+              ? null
+              : AuthService.instance.currentProfile?.email
+                    ?.trim()
+                    .toLowerCase());
+
+    final cleanRef =
+        (referenceNumber != null && referenceNumber.trim().isNotEmpty)
+        ? referenceNumber.trim()
+        : null;
+
+    final resolvedPaymentStatus =
+        initialPaymentStatus ??
+        (initialStatus == OrderStatuses.waitingValidation ? 'pending' : 'paid');
 
     final order = OrderModel(
       id: orderId,
@@ -2351,6 +2415,9 @@ class SupabaseService {
       updatedAt: now,
       items: mappedItems,
       paymentMethod: paymentMethod,
+      paymentStatus: resolvedPaymentStatus,
+      paymentReference: cleanRef,
+      paidAt: resolvedPaymentStatus == 'paid' ? now : null,
       isSynced: 0,
     );
 
@@ -2360,12 +2427,8 @@ class SupabaseService {
       paymentMethod: paymentMethod,
       amountPaid: amountPaid,
       changeAmount: changeAmount,
-      paymentStatus:
-          initialPaymentStatus ??
-          (initialStatus == OrderStatuses.waitingValidation &&
-                  paymentMethod == 'cash'
-              ? 'pending'
-              : 'paid'),
+      referenceNumber: cleanRef,
+      paymentStatus: resolvedPaymentStatus,
       paidAt: now,
       isSynced: 0,
     );
@@ -2746,13 +2809,30 @@ class SupabaseService {
           try {
             await client
                 .from('payments')
-                .update({'payment_status': 'paid'})
+                .update({
+                  'payment_status': 'paid',
+                  'paid_at': now.toUtc().toIso8601String(),
+                })
                 .eq('order_id', effectiveOrderId)
                 .eq('payment_status', 'pending')
                 .timeout(_syncTimeout);
           } catch (payErr) {
             _logSupabaseError(
               'update payment_status ($effectiveOrderId)',
+              payErr,
+            );
+          }
+        } else if (canonicalStatus == OrderStatuses.cancelled) {
+          try {
+            await client
+                .from('payments')
+                .update({'payment_status': 'failed'})
+                .eq('order_id', effectiveOrderId)
+                .eq('payment_status', 'pending')
+                .timeout(_syncTimeout);
+          } catch (payErr) {
+            _logSupabaseError(
+              'update payment_status failed ($effectiveOrderId)',
               payErr,
             );
           }

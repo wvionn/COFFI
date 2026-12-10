@@ -39,7 +39,7 @@ class AuthTextField extends StatelessWidget {
             fontSize: 11,
             fontWeight: FontWeight.w700,
             letterSpacing: 0.9,
-            color: const Color(0xFF8C6853),
+            color: AppColors.figmaHazelnut,
           ),
         ),
         const SizedBox(height: 8),
@@ -50,6 +50,7 @@ class AuthTextField extends StatelessWidget {
           textInputAction: textInputAction,
           onFieldSubmitted: onSubmitted,
           validator: validator,
+          scrollPadding: const EdgeInsets.fromLTRB(20, 20, 20, 120),
           style: GoogleFonts.plusJakartaSans(
             fontSize: 14,
             fontWeight: FontWeight.w500,
@@ -60,8 +61,9 @@ class AuthTextField extends StatelessWidget {
             hintStyle: GoogleFonts.plusJakartaSans(
               fontSize: 14,
               fontWeight: FontWeight.w400,
-              color: const Color(0xFFBDB0A6),
+              color: AppColors.textMuted,
             ),
+            errorMaxLines: 2,
             filled: true,
             fillColor: Colors.white,
             contentPadding: const EdgeInsets.symmetric(
@@ -70,11 +72,18 @@ class AuthTextField extends StatelessWidget {
             ),
             suffixIcon: isPassword
                 ? IconButton(
+                    tooltip: isPasswordVisible
+                        ? 'Sembunyikan password'
+                        : 'Tampilkan password',
+                    constraints: const BoxConstraints(
+                      minWidth: 48,
+                      minHeight: 48,
+                    ),
                     icon: Icon(
                       isPasswordVisible
                           ? Icons.visibility_outlined
                           : Icons.visibility_off_outlined,
-                      color: const Color(0xFFB0A298),
+                      color: AppColors.textSecondary,
                       size: 20,
                     ),
                     onPressed: onTogglePassword,
@@ -83,7 +92,7 @@ class AuthTextField extends StatelessWidget {
             enabledBorder: OutlineInputBorder(
               borderRadius: BorderRadius.circular(14),
               borderSide: const BorderSide(
-                color: Color(0xFFE8DDD3),
+                color: Color(0xFF9A8577),
                 width: 1.2,
               ),
             ),

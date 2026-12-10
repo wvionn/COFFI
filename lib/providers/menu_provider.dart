@@ -314,11 +314,19 @@ class MenuProvider extends ChangeNotifier {
 
   Future<bool> toggleSoldOut(String productId, bool isSoldOut) async {
     final idx = _products.indexWhere((p) => p.id == productId);
+    final previousProduct = idx != -1 ? _products[idx] : null;
     if (idx != -1) {
       _products[idx] = _products[idx].copyWith(isActive: !isSoldOut);
       notifyListeners();
     }
     final success = await _service.toggleProductSoldOut(productId, isSoldOut);
+    if (!success && previousProduct != null) {
+      final rollbackIdx = _products.indexWhere((p) => p.id == productId);
+      if (rollbackIdx != -1) {
+        _products[rollbackIdx] = previousProduct;
+        notifyListeners();
+      }
+    }
     return success;
   }
 

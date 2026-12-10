@@ -141,11 +141,12 @@ async function loadScanOrderSummary(
   );
   const payStatus = String(payRow?.payment_status || "").toLowerCase();
   const orderStatus = String(orderRow.status || "").toLowerCase();
-  const isPaid =
-    payStatus === "paid" ||
-    (orderStatus !== "menunggu_validasi" &&
-      orderStatus !== "waiting_validation" &&
-      orderStatus !== "dibatalkan");
+  const isCancelled = orderStatus === "dibatalkan" || orderStatus === "cancelled";
+  const isValidated =
+    !isCancelled &&
+    orderStatus !== "menunggu_validasi" &&
+    orderStatus !== "waiting_validation";
+  const isPaid = payStatus === "paid" || isValidated;
 
   return {
     order_id: orderId,
@@ -155,7 +156,9 @@ async function loadScanOrderSummary(
     customer_name: String(orderRow.customer_name || "Pelanggan"),
     customer_email: String(orderRow.customer_email || "").trim(),
     order_type: String(orderRow.order_type || "dine_in"),
+    order_status: orderStatus || "menunggu_validasi",
     payment_method: String(payRow?.payment_method || "qris"),
+    payment_status: payStatus || "pending",
     midtrans_order_id:
       payRow?.midtrans_order_id ||
       payRow?.reference_number ||
@@ -165,6 +168,8 @@ async function loadScanOrderSummary(
     tax_amount: taxAmount,
     total_amount: totalAmount,
     is_paid: isPaid,
+    is_validated: isValidated,
+    is_cancelled: isCancelled,
     invoice_emailed: Boolean(payRow?.invoice_emailed_at),
     created_at: String(orderRow.created_at || new Date().toISOString()),
     paid_at: payRow?.paid_at ? String(payRow.paid_at) : null,
@@ -245,20 +250,13 @@ async function markPaidAndEmail(
       .eq("order_id", orderId);
   }
 
-  // Move order from menunggu_validasi -> pending (auto-enters Kitchen KDS)
+  // Keep orders.status at `menunggu_validasi` so Kasir explicitly validates
+  // payment before the order enters Kitchen KDS.
   const { data: orderRow } = await supabase
     .from("orders")
     .select("*")
     .eq("id", orderId)
     .maybeSingle();
-
-  const currentStatus = String(orderRow?.status || "").trim().toLowerCase();
-  if (
-    currentStatus === "menunggu_validasi" ||
-    currentStatus === "waiting_validation"
-  ) {
-    await updateOrderStatusSafe(supabase, orderId, "pending", nowIso);
-  }
 
   // Send invoice email once if not already sent
   if (existingPay?.invoice_emailed_at) {
@@ -560,10 +558,13 @@ Deno.serve(async (req: Request) => {
         JSON.stringify({
           ...existingSummary,
           is_paid: true,
+          payment_status: "paid",
+          is_validated: existingSummary.is_validated,
+          is_cancelled: existingSummary.is_cancelled,
           wallet_name: walletName,
           paid_at: new Date().toISOString(),
-          email_sent: emailRes.sent,
-          email_message: emailRes.message,
+          email_sent: emailRes.emailSent,
+          email_message: emailRes.emailMessage,
         }),
         { status: 200, headers: { ...corsHeaders, "Content-Type": "application/json" } },
       );
@@ -729,10 +730,11 @@ Deno.serve(async (req: Request) => {
 
     // ------------------------------------------------------------------
     // ACTION 2: CREATE MIDTRANS CORE API CHARGE (QRIS OR BANK TRANSFER VA)
+    // Server-side price recalculation from DB products & store_settings!
     // ------------------------------------------------------------------
     const orderId = String(body?.order_id || "").trim();
     const invoiceNumber = String(body?.invoice_number || "").trim();
-    const grossAmount = Math.round(Number(body?.gross_amount || 0));
+    const clientGrossAmount = Math.round(Number(body?.gross_amount || 0));
     const paymentType = String(body?.payment_type || "qris").toLowerCase();
     const bank = String(body?.bank || "bca").toLowerCase();
     const customerName = String(body?.customer_name || "Pelanggan").trim();
@@ -740,13 +742,135 @@ Deno.serve(async (req: Request) => {
     const rawItems = Array.isArray(body?.items)
       ? (body.items as ChargeItemInput[])
       : [];
-    const taxAmount = Math.round(Number(body?.tax_amount || 0));
+    const clientTaxAmount = Math.round(Number(body?.tax_amount || 0));
 
-    if (!orderId || grossAmount <= 0) {
+    if (!orderId) {
       return new Response(
-        JSON.stringify({ error: "order_id dan gross_amount (> 0) wajib diisi." }),
+        JSON.stringify({ error: "order_id wajib diisi." }),
         { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } },
       );
+    }
+
+    // Fetch authoritative order, items, product catalog prices & tax config from DB
+    const [
+      { data: dbOrderRow },
+      { data: dbOrderItems },
+      { data: dbProducts },
+      { data: dbStoreRow },
+    ] = await Promise.all([
+      supabase.from("orders").select("*").eq("id", orderId).maybeSingle(),
+      supabase.from("order_items").select("*").eq("order_id", orderId),
+      supabase.from("products").select("id, name, price"),
+      supabase.from("store_settings").select("*").limit(1).maybeSingle(),
+    ]);
+
+    const productCatalog = new Map<string, { name: string; price: number }>();
+    for (const p of (dbProducts || []) as Array<Record<string, unknown>>) {
+      const pid = String(p.id || "");
+      if (pid) {
+        productCatalog.set(pid, {
+          name: String(p.name || "Menu COFFI"),
+          price: Math.max(0, Math.round(Number(p.price) || 0)),
+        });
+      }
+    }
+
+    const sourceItems: Array<Record<string, unknown>> =
+      Array.isArray(dbOrderItems) && dbOrderItems.length > 0
+        ? (dbOrderItems as Array<Record<string, unknown>>)
+        : (rawItems as unknown as Array<Record<string, unknown>>);
+
+    const itemDetails: Array<{
+      id: string;
+      price: number;
+      quantity: number;
+      name: string;
+    }> = [];
+    let verifiedSubtotal = 0;
+
+    sourceItems.forEach((item, idx) => {
+      const pid = item.product_id ? String(item.product_id) : "";
+      const catalogEntry = pid ? productCatalog.get(pid) : undefined;
+      const qty = Math.max(1, Math.round(Number(item.quantity) || 1));
+      const reportedUnit = Math.max(0, Math.round(Number(item.unit_price) || 0));
+      // Never allow client price below authoritative DB product price
+      const verifiedUnitPrice = catalogEntry
+        ? Math.max(catalogEntry.price, reportedUnit)
+        : reportedUnit;
+      const resolvedName = String(
+        (item.product_name && String(item.product_name).trim()) ||
+          catalogEntry?.name ||
+          "Menu COFFI",
+      ).slice(0, 50);
+
+      verifiedSubtotal += verifiedUnitPrice * qty;
+      itemDetails.push({
+        id: String(pid || item.id || `item-${idx + 1}`).slice(0, 50),
+        price: verifiedUnitPrice,
+        quantity: qty,
+        name: resolvedName,
+      });
+    });
+
+    let taxAmount = 0;
+    if (verifiedSubtotal > 0) {
+      if (dbStoreRow) {
+        const taxEnabled = dbStoreRow.is_tax_enabled !== false;
+        const taxRate = Number(dbStoreRow.tax_rate ?? 0);
+        taxAmount =
+          taxEnabled && taxRate > 0
+            ? Math.round(verifiedSubtotal * (taxRate / 100))
+            : 0;
+      } else if (dbOrderRow) {
+        taxAmount = Math.max(
+          0,
+          Math.round(Number(dbOrderRow.tax_amount ?? dbOrderRow.tax ?? clientTaxAmount)),
+        );
+      } else {
+        taxAmount = Math.max(0, clientTaxAmount);
+      }
+    }
+
+    const grossAmount =
+      verifiedSubtotal > 0
+        ? verifiedSubtotal + taxAmount
+        : Math.max(
+            0,
+            Math.round(Number(dbOrderRow?.total_amount ?? clientGrossAmount)),
+          );
+
+    if (grossAmount <= 0) {
+      return new Response(
+        JSON.stringify({
+          error: "Total tagihan pesanan tidak valid (<= 0).",
+        }),
+        { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } },
+      );
+    }
+
+    // Reconcile DB order total if client-submitted total differed from server calculation
+    if (
+      dbOrderRow &&
+      Math.round(Number(dbOrderRow.total_amount || 0)) !== grossAmount
+    ) {
+      const { error: syncTotalErr } = await supabase
+        .from("orders")
+        .update({
+          subtotal_amount: verifiedSubtotal,
+          tax_amount: taxAmount,
+          total_amount: grossAmount,
+        })
+        .eq("id", orderId);
+      if (syncTotalErr) {
+        await supabase
+          .from("orders")
+          .update({
+            subtotal: verifiedSubtotal,
+            tax: taxAmount,
+            total_amount: grossAmount,
+          })
+          .eq("id", orderId);
+      }
     }
 
     // Check existing payment row first to avoid duplicate Midtrans charges & HTTP 409 conflicts
@@ -853,29 +977,7 @@ Deno.serve(async (req: Request) => {
 
     const midtransOrderId = sanitizeMidtransOrderId(invoiceNumber, orderId);
 
-    // Build exact item_details so sum(price * qty) === gross_amount
-    const itemDetails: Array<{
-      id: string;
-      price: number;
-      quantity: number;
-      name: string;
-    }> = [];
-    let runningSum = 0;
-
-    rawItems.forEach((item, idx) => {
-      const qty = Math.max(1, Math.round(Number(item.quantity) || 1));
-      const price = Math.max(0, Math.round(Number(item.unit_price) || 0));
-      runningSum += price * qty;
-      itemDetails.push({
-        id: String(item.product_id || item.id || `item-${idx + 1}`).slice(0, 50),
-        price,
-        quantity: qty,
-        name: String(item.product_name || "Menu COFFI").slice(0, 50),
-      });
-    });
-
-    if (taxAmount > 0) {
-      runningSum += taxAmount;
+    if (taxAmount > 0 && itemDetails.length > 0) {
       itemDetails.push({
         id: "TAX",
         price: taxAmount,
@@ -884,6 +986,10 @@ Deno.serve(async (req: Request) => {
       });
     }
 
+    const runningSum = itemDetails.reduce(
+      (acc, it) => acc + it.price * it.quantity,
+      0,
+    );
     const diff = grossAmount - runningSum;
     if (diff !== 0 && itemDetails.length > 0) {
       itemDetails.push({

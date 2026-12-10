@@ -58,9 +58,16 @@ class OrderProvider extends ChangeNotifier {
     _orders = nextOrders;
     final activeIds = _orders.map((o) => o.id).toSet();
     _sessionCustomerOrderIds.removeWhere((id) => !activeIds.contains(id));
-    if (_incomingAlertOrder != null &&
-        !activeIds.contains(_incomingAlertOrder!.id)) {
-      _incomingAlertOrder = null;
+    if (_incomingAlertOrder != null) {
+      final refreshedAlert = _orders
+          .where((o) => o.id == _incomingAlertOrder!.id)
+          .firstOrNull;
+      if (refreshedAlert == null ||
+          (!refreshedAlert.isPending && !refreshedAlert.isProcessing)) {
+        _incomingAlertOrder = null;
+      } else {
+        _incomingAlertOrder = refreshedAlert;
+      }
     }
   }
 
@@ -175,18 +182,34 @@ class OrderProvider extends ChangeNotifier {
     }
   }
 
-  /// Optimistically promotes a paid digital order from `menunggu_validasi`
-  /// to `pending` locally so Customer Orders tab immediately hides `Bayar Sekarang`.
+  /// Marks a digital order's payment as `paid` locally while keeping
+  /// `status = menunggu_validasi` until Kasir explicitly validates it.
   void markOrderPaidLocally(String orderId) {
     final idx = _orders.indexWhere((o) => o.id == orderId);
     if (idx == -1) return;
-    if (_orders[idx].isWaitingValidation) {
-      _orders[idx] = _orders[idx].copyWith(
-        status: OrderStatuses.pending,
-        updatedAt: DateTime.now(),
-      );
-      notifyListeners();
-    }
+    _orders[idx] = _orders[idx].copyWith(
+      paymentStatus: 'paid',
+      paidAt: _orders[idx].paidAt ?? DateTime.now(),
+      updatedAt: DateTime.now(),
+    );
+    notifyListeners();
+  }
+
+  /// Marks an order as validated by Kasir locally (moving it out of
+  /// `menunggu_validasi` into `pending` / kitchen queue).
+  void markOrderValidatedLocally(
+    String orderId, {
+    String nextStatus = OrderStatuses.pending,
+  }) {
+    final idx = _orders.indexWhere((o) => o.id == orderId);
+    if (idx == -1) return;
+    _orders[idx] = _orders[idx].copyWith(
+      status: nextStatus,
+      paymentStatus: 'paid',
+      paidAt: _orders[idx].paidAt ?? DateTime.now(),
+      updatedAt: DateTime.now(),
+    );
+    notifyListeners();
   }
 
   Future<bool> updateStatus(String orderId, String newStatus) async {
@@ -205,12 +228,20 @@ class OrderProvider extends ChangeNotifier {
 
     final success = await _service.updateOrderStatus(orderId, newStatus);
     if (success) {
+      if (_incomingAlertOrder?.id == orderId &&
+          newStatus != OrderStatuses.pending) {
+        _incomingAlertOrder = null;
+      }
       SoundService.playSuccessChime();
+      notifyListeners();
     } else {
       _errorMessage =
           _service.lastOrderError ?? 'Gagal memperbarui status pesanan.';
-      if (previousOrder != null && idx != -1 && idx < _orders.length) {
-        _orders[idx] = previousOrder;
+      if (previousOrder != null) {
+        final rollbackIdx = _orders.indexWhere((o) => o.id == orderId);
+        if (rollbackIdx != -1) {
+          _orders[rollbackIdx] = previousOrder;
+        }
       }
       notifyListeners();
     }
@@ -242,17 +273,26 @@ class OrderProvider extends ChangeNotifier {
   /// marks all items as completed and transitions status to [OrderStatuses.ready].
   Future<bool> completeKitchenOrder(String orderId) async {
     final idx = _orders.indexWhere((o) => o.id == orderId);
+    OrderModel? previousOrder;
     if (idx != -1) {
-      final order = _orders[idx];
-      final completedItems = order.items
+      previousOrder = _orders[idx];
+      final completedItems = previousOrder.items
           .map((item) => item.copyWith(isCompleted: true))
           .toList();
-      _orders[idx] = order.copyWith(items: completedItems);
+      _orders[idx] = previousOrder.copyWith(items: completedItems);
       notifyListeners();
     }
 
     await _service.markAllOrderItemsCompleted(orderId);
-    return await updateStatus(orderId, OrderStatuses.ready);
+    final ok = await updateStatus(orderId, OrderStatuses.ready);
+    if (!ok && previousOrder != null) {
+      final rollbackIdx = _orders.indexWhere((o) => o.id == orderId);
+      if (rollbackIdx != -1) {
+        _orders[rollbackIdx] = previousOrder;
+        notifyListeners();
+      }
+    }
+    return ok;
   }
 
   static String _normalizePersonName(String? raw) {
@@ -324,6 +364,7 @@ class OrderProvider extends ChangeNotifier {
     required String paymentMethod,
     required double amountPaid,
     required double changeAmount,
+    String? referenceNumber,
     String? generalNotes,
     String initialStatus = OrderStatuses.pending,
     String? initialPaymentStatus,
@@ -349,6 +390,7 @@ class OrderProvider extends ChangeNotifier {
         paymentMethod: paymentMethod,
         amountPaid: amountPaid,
         changeAmount: changeAmount,
+        referenceNumber: referenceNumber,
         generalNotes: generalNotes,
         initialStatus: initialStatus,
         initialPaymentStatus: initialPaymentStatus,
