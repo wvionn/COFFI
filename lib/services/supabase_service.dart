@@ -25,9 +25,15 @@ class SupabaseService {
 
   SupabaseClient? _client;
   bool _isInitialized = false;
+  bool _realtimeAndTimerStarted = false;
+  Future<bool>? _ensureConnectedInFlight;
   bool _isSyncInProgress = false;
+  bool _isSyncingPendingData = false;
+  bool _isAutoSyncTickInProgress = false;
   bool _ordersUseLegacySchema = false;
+  bool _ordersIncludeLegacyColumns = false;
   bool _shiftsTableAvailable = true;
+  final Map<String, Set<String>> _knownMissingColumnsByTable = {};
   String? _lastOrderError;
   Timer? _autoSyncTimer;
   final LocalSyncStore _syncStore = LocalSyncStore.instance;
@@ -152,7 +158,8 @@ class SupabaseService {
             .from('profiles')
             .select('id')
             .eq('email', cleanEmail)
-            .maybeSingle();
+            .maybeSingle()
+            .timeout(_syncTimeout);
         final resolvedId = row?['id']?.toString();
         if (_isValidUuid(resolvedId)) {
           _profileUuidByEmail[cleanEmail] = resolvedId!;
@@ -169,6 +176,87 @@ class SupabaseService {
       r'^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$',
     );
     return uuidRegex.hasMatch(str);
+  }
+
+  /// Ensures Supabase is initialized and reachable via a lightweight probe query
+  /// so a slow/failed startup does not permanently trap [isConnected] as false.
+  Future<bool> ensureConnected({
+    bool forceProbe = false,
+    Duration timeout = const Duration(seconds: 8),
+  }) async {
+    if (_isFlutterTest) return isConnected;
+    if (!forceProbe && isConnected) return true;
+
+    final existing = _ensureConnectedInFlight;
+    if (existing != null) {
+      return await existing;
+    }
+
+    final future = _runEnsureConnected(timeout);
+    _ensureConnectedInFlight = future;
+    try {
+      return await future;
+    } finally {
+      if (identical(_ensureConnectedInFlight, future)) {
+        _ensureConnectedInFlight = null;
+      }
+    }
+  }
+
+  Future<bool> _runEnsureConnected(Duration timeout) async {
+    if (!SupabaseConfig.isConfigured()) {
+      await SupabaseConfig.loadSavedConfig();
+    }
+    if (!SupabaseConfig.isConfigured()) {
+      return false;
+    }
+
+    if (_client == null) {
+      try {
+        _client = Supabase.instance.client;
+      } catch (_) {
+        try {
+          await Supabase.initialize(
+            url: SupabaseConfig.supabaseUrl,
+            anonKey: SupabaseConfig.supabaseAnonKey,
+          ).timeout(timeout);
+          _client = Supabase.instance.client;
+        } catch (e) {
+          try {
+            _client = Supabase.instance.client;
+          } catch (_) {
+            debugPrint('Supabase ensureConnected init failed: $e');
+            return false;
+          }
+        }
+      }
+    }
+
+    final sbClient = _client;
+    if (sbClient == null) return false;
+
+    try {
+      await sbClient
+          .from('products')
+          .select('id')
+          .limit(1)
+          .timeout(timeout);
+    } catch (e) {
+      if (_isOfflineNetworkError(e)) {
+        debugPrint('Supabase ensureConnected probe offline: $e');
+        return false;
+      }
+    }
+
+    _isInitialized = true;
+    if (!_realtimeAndTimerStarted) {
+      _realtimeAndTimerStarted = true;
+      _setupRealtimeSubscriptions();
+      _startAutoSyncTimer();
+      unawaited(StoreSettingsService.instance.load());
+      unawaited(syncPendingData());
+    }
+    return true;
   }
 
   SupabaseClient get client {
@@ -204,10 +292,13 @@ class SupabaseService {
           }
         }
         _isInitialized = true;
-        _setupRealtimeSubscriptions();
-        _startAutoSyncTimer();
-        unawaited(StoreSettingsService.instance.load());
-        unawaited(syncPendingData());
+        if (!_realtimeAndTimerStarted) {
+          _realtimeAndTimerStarted = true;
+          _setupRealtimeSubscriptions();
+          _startAutoSyncTimer();
+          unawaited(StoreSettingsService.instance.load());
+          unawaited(syncPendingData());
+        }
         debugPrint(
           'Supabase connected successfully to: ${SupabaseConfig.supabaseUrl}',
         );
@@ -262,19 +353,26 @@ class SupabaseService {
     if (_isFlutterTest) return;
     _autoSyncTimer?.cancel();
     _autoSyncTimer = Timer.periodic(const Duration(seconds: 15), (_) async {
-      if (!isConnected) return;
-      await syncPendingData();
-      if (!_isPullingOrders && AuthService.instance.currentProfile != null) {
-        _isPullingOrders = true;
-        try {
-          final profile = AuthService.instance.currentProfile;
-          await fetchOrders(
-            filterCustomerId: profile?.id,
-            filterCustomerName: profile?.fullName,
-          );
-        } finally {
-          _isPullingOrders = false;
+      if (!isConnected || _isAutoSyncTickInProgress || _isSyncingPendingData) {
+        return;
+      }
+      _isAutoSyncTickInProgress = true;
+      try {
+        await syncPendingData();
+        if (!_isPullingOrders && AuthService.instance.currentProfile != null) {
+          _isPullingOrders = true;
+          try {
+            final profile = AuthService.instance.currentProfile;
+            await fetchOrders(
+              filterCustomerId: profile?.id,
+              filterCustomerName: profile?.fullName,
+            );
+          } finally {
+            _isPullingOrders = false;
+          }
         }
+      } finally {
+        _isAutoSyncTickInProgress = false;
       }
     });
   }
@@ -512,16 +610,34 @@ class SupabaseService {
     return pgMatch?.group(1)?.trim();
   }
 
+  @visibleForTesting
+  Set<String> knownMissingColumnsFor(String table) =>
+      Set.unmodifiable(_knownMissingColumnsByTable[table] ?? const <String>{});
+
   Future<void> _upsertResilient({
     required String table,
     required Object payload,
     required String logTag,
+    Set<String> nonStrippableColumns = const {},
   }) async {
     final bool isBatch = payload is List;
     final List<Map<String, dynamic>> rows = isBatch
         ? payload.map((e) => Map<String, dynamic>.from(e as Map)).toList()
         : [Map<String, dynamic>.from(payload as Map)];
     if (rows.isEmpty) return;
+
+    // Strip columns already known to be absent in this session's PostgREST schema.
+    final cachedMissing = _knownMissingColumnsByTable[table];
+    if (cachedMissing != null && cachedMissing.isNotEmpty) {
+      for (final row in rows) {
+        row.removeWhere(
+          (col, _) =>
+              cachedMissing.contains(col) &&
+              !nonStrippableColumns.contains(col),
+        );
+      }
+      if (rows.any((r) => r.isEmpty)) return;
+    }
 
     final strippedCols = <String>{};
     for (int attempt = 0; attempt < 8; attempt++) {
@@ -535,7 +651,11 @@ class SupabaseService {
           final missingCol = extractMissingColumnName(e);
           if (missingCol != null &&
               missingCol.isNotEmpty &&
+              !nonStrippableColumns.contains(missingCol) &&
               strippedCols.add(missingCol)) {
+            _knownMissingColumnsByTable
+                .putIfAbsent(table, () => <String>{})
+                .add(missingCol);
             for (final row in rows) {
               row.remove(missingCol);
             }
@@ -624,40 +744,47 @@ class SupabaseService {
   /// `orders`, `order_items`, `payments`, `stock_movements`, and `shifts`
   /// to Supabase and marks them `is_synced = 1` upon success.
   Future<int> syncPendingData({bool reportOfflineAsError = false}) async {
-    await _syncStore.ensureLoaded();
-    if (_isSyncInProgress) {
+    if (_isSyncingPendingData || _isSyncInProgress) {
       return 0;
     }
-    if (!isConnected) {
-      if (reportOfflineAsError && _syncStore.statusNotifier.value.hasPending) {
-        _syncStore.setSyncState(
-          isSyncing: false,
-          lastError: 'Perangkat offline — hubungkan internet lalu Coba Lagi.',
-        );
-      }
-      return 0;
-    }
-
-    final snapshotBefore = _syncStore.statusNotifier.value;
-    if (!snapshotBefore.hasPending) {
-      return 0;
-    }
-
+    _isSyncingPendingData = true;
     _isSyncInProgress = true;
-    _syncStore.setSyncState(isSyncing: true, clearError: true);
     int pushedCount = 0;
     int failedCount = 0;
     String? firstSyncError;
+    bool networkAborted = false;
 
     void recordFailure(String tag, Object error) {
       failedCount++;
       _logSupabaseError(tag, error);
       firstSyncError ??= _formatSupabaseError(error);
+      if (_isOfflineNetworkError(error)) {
+        networkAborted = true;
+      }
     }
 
     try {
+      await _syncStore.ensureLoaded();
+      if (!isConnected) {
+        if (reportOfflineAsError && _syncStore.statusNotifier.value.hasPending) {
+          _syncStore.setSyncState(
+            isSyncing: false,
+            lastError: 'Perangkat offline — hubungkan internet lalu Coba Lagi.',
+          );
+        }
+        return 0;
+      }
+
+      final snapshotBefore = _syncStore.statusNotifier.value;
+      if (!snapshotBefore.hasPending) {
+        return 0;
+      }
+
+      _syncStore.setSyncState(isSyncing: true, clearError: true);
+
       // 1. Pending product deletes & upserts
       for (final deletedId in _syncStore.getPendingDeletedProductIds()) {
+        if (networkAborted) break;
         try {
           if (_isValidUuid(deletedId)) {
             await client
@@ -670,85 +797,101 @@ class SupabaseService {
           pushedCount++;
         } catch (e) {
           recordFailure('sync deleteProduct ($deletedId)', e);
+          if (networkAborted) break;
         }
       }
 
-      for (final product in _syncStore.getUnsyncedProducts()) {
-        if (!_isValidUuid(product.id)) {
-          await _syncStore.markProductSynced(product.id);
-          continue;
-        }
-        try {
-          await _upsertProductRemote(product);
-          await _syncStore.markProductSynced(product.id);
-          pushedCount++;
-        } catch (e) {
-          recordFailure('sync product (${product.id})', e);
+      if (!networkAborted) {
+        for (final product in _syncStore.getUnsyncedProducts()) {
+          if (!_isValidUuid(product.id)) {
+            await _syncStore.markProductSynced(product.id);
+            continue;
+          }
+          try {
+            await _upsertProductRemote(product);
+            await _syncStore.markProductSynced(product.id);
+            pushedCount++;
+          } catch (e) {
+            recordFailure('sync product (${product.id})', e);
+            if (networkAborted) break;
+          }
         }
       }
 
       // 2. Pending orders (+ order_items & payments)
-      for (final order in _syncStore.getUnsyncedOrders()) {
-        try {
-          final pay = _syncStore.getPaymentForOrder(order.id);
-          await _pushOrderToSupabase(order, pay).timeout(_syncTimeout);
-          await _syncStore.markOrderAndChildrenSynced(order.id);
-          _localFallbackOrders.removeWhere((o) => o.id == order.id);
-          pushedCount++;
-        } catch (e) {
-          recordFailure('sync order (${order.id})', e);
+      if (!networkAborted) {
+        for (final order in _syncStore.getUnsyncedOrders()) {
+          try {
+            final pay = _syncStore.getPaymentForOrder(order.id);
+            await _pushOrderToSupabase(order, pay);
+            await _syncStore.markOrderAndChildrenSynced(order.id);
+            _localFallbackOrders.removeWhere((o) => o.id == order.id);
+            pushedCount++;
+          } catch (e) {
+            recordFailure('sync order (${order.id})', e);
+            if (networkAborted) break;
+          }
         }
       }
 
       // 3. Pending standalone order_item updates (e.g. Dapur offline checklist)
-      for (final item in _syncStore.getUnsyncedOrderItems()) {
-        try {
-          if (_isValidUuid(item.id)) {
-            await client
-                .from('order_items')
-                .update({'is_completed': item.isCompleted})
-                .eq('id', item.id)
-                .timeout(_syncTimeout);
+      if (!networkAborted) {
+        for (final item in _syncStore.getUnsyncedOrderItems()) {
+          try {
+            if (_isValidUuid(item.id)) {
+              await client
+                  .from('order_items')
+                  .update({'is_completed': item.isCompleted})
+                  .eq('id', item.id)
+                  .timeout(_syncTimeout);
+            }
+            await _syncStore.markOrderItemSynced(item.orderId, item.id);
+            pushedCount++;
+          } catch (e) {
+            recordFailure('sync order_item (${item.id})', e);
+            if (networkAborted) break;
           }
-          await _syncStore.markOrderItemSynced(item.orderId, item.id);
-          pushedCount++;
-        } catch (e) {
-          recordFailure('sync order_item (${item.id})', e);
         }
       }
 
       // 4. Pending standalone payment updates
-      for (final payment in _syncStore.getUnsyncedPayments()) {
-        if (!_isValidUuid(payment.orderId)) {
-          await _syncStore.markPaymentSynced(payment.id);
-          continue;
-        }
-        try {
-          await _upsertPaymentRemote(payment).timeout(_syncTimeout);
-          await _syncStore.markPaymentSynced(payment.id);
-          pushedCount++;
-        } catch (e) {
-          recordFailure('sync payment (${payment.id})', e);
+      if (!networkAborted) {
+        for (final payment in _syncStore.getUnsyncedPayments()) {
+          if (!_isValidUuid(payment.orderId)) {
+            await _syncStore.markPaymentSynced(payment.id);
+            continue;
+          }
+          try {
+            await _upsertPaymentRemote(payment);
+            await _syncStore.markPaymentSynced(payment.id);
+            pushedCount++;
+          } catch (e) {
+            recordFailure('sync payment (${payment.id})', e);
+            if (networkAborted) break;
+          }
         }
       }
 
       // 5. Pending stock_movements
-      for (final movement in _syncStore.getUnsyncedStockMovements()) {
-        if (!_isValidUuid(movement.productId)) {
-          await _syncStore.markStockMovementSynced(movement.id);
-          continue;
-        }
-        try {
-          await _upsertMovementWithDedupRemote(movement);
-          await _syncStore.markStockMovementSynced(movement.id);
-          pushedCount++;
-        } catch (e) {
-          recordFailure('sync stock_movement (${movement.id})', e);
+      if (!networkAborted) {
+        for (final movement in _syncStore.getUnsyncedStockMovements()) {
+          if (!_isValidUuid(movement.productId)) {
+            await _syncStore.markStockMovementSynced(movement.id);
+            continue;
+          }
+          try {
+            await _upsertMovementWithDedupRemote(movement);
+            await _syncStore.markStockMovementSynced(movement.id);
+            pushedCount++;
+          } catch (e) {
+            recordFailure('sync stock_movement (${movement.id})', e);
+            if (networkAborted) break;
+          }
         }
       }
 
       // 6. Pending shifts
-      if (_shiftsTableAvailable) {
+      if (!networkAborted && _shiftsTableAvailable) {
         for (final shift in _syncStore.getUnsyncedShifts()) {
           try {
             await client
@@ -772,11 +915,12 @@ class SupabaseService {
               break;
             }
             recordFailure('sync shift (${shift.id})', e);
+            if (networkAborted) break;
           }
         }
       }
 
-      if (await StoreSettingsService.instance.syncIfPending()) {
+      if (!networkAborted && await StoreSettingsService.instance.syncIfPending()) {
         pushedCount++;
       }
 
@@ -800,7 +944,7 @@ class SupabaseService {
         );
       }
 
-      if (pushedCount > 0) {
+      if (pushedCount > 0 && !networkAborted) {
         try {
           await Future.wait([
             fetchProducts(),
@@ -813,7 +957,7 @@ class SupabaseService {
       }
       return pushedCount;
     } catch (e) {
-      if (await StoreSettingsService.instance.syncIfPending()) {
+      if (!networkAborted && await StoreSettingsService.instance.syncIfPending()) {
         pushedCount++;
       }
 
@@ -824,6 +968,7 @@ class SupabaseService {
       );
       return pushedCount;
     } finally {
+      _isSyncingPendingData = false;
       _isSyncInProgress = false;
       if (_syncStore.statusNotifier.value.isSyncing) {
         _syncStore.setSyncState(isSyncing: false);
@@ -835,16 +980,25 @@ class SupabaseService {
   // CATEGORIES
   // =========================================================================
 
+  List<CategoryModel> fetchCategoriesOfflineSafe() =>
+      List.from(_demoCategories);
+
   Future<List<CategoryModel>> fetchCategories() async {
     if (isConnected) {
       try {
         final data = await client
             .from('categories')
             .select()
-            .order('sort_order', ascending: true);
+            .order('sort_order', ascending: true)
+            .timeout(_syncTimeout);
         final list = (data as List)
             .map((e) => CategoryModel.fromMap(e))
             .toList();
+        if (list.isNotEmpty) {
+          _demoCategories
+            ..clear()
+            ..addAll(list);
+        }
         return list;
       } catch (e) {
         debugPrint('Error fetchCategories: $e');
@@ -1740,6 +1894,23 @@ class SupabaseService {
   // ORDERS & POS TRANSACTIONS
   // =========================================================================
 
+  bool _isPaymentSchemaOrTypeError(PostgrestException error) {
+    if (_isMissingColumnError(error)) return true;
+    final code = (error.code ?? '').toUpperCase();
+    final msg = '${error.message} ${error.details ?? ''} ${error.hint ?? ''}'
+        .toLowerCase();
+    return code == '22P02' ||
+        code == '42804' ||
+        code == '23502' ||
+        code == '42P01' ||
+        code == 'PGRST204' ||
+        code == 'PGRST205' ||
+        msg.contains('invalid input value for enum') ||
+        msg.contains('datatype mismatch') ||
+        msg.contains('column') ||
+        msg.contains('schema');
+  }
+
   Future<void> _upsertPaymentRemote(PaymentModel payment) async {
     final primaryMap = Map<String, dynamic>.from(payment.toMap());
     try {
@@ -1749,9 +1920,12 @@ class SupabaseService {
         logTag: 'upsertPayment (${payment.id})',
       );
     } catch (e) {
-      final msg = e.toString().toLowerCase();
+      if (_isOfflineNetworkError(e) || e is! PostgrestException) {
+        rethrow;
+      }
+      final msg = '${e.message} ${e.details ?? ''}'.toLowerCase();
       if (msg.contains('cashless') &&
-          (msg.contains('22p02') ||
+          (e.code == '22P02' ||
               msg.contains('enum') ||
               msg.contains('invalid input'))) {
         final normalizedPay = Map<String, dynamic>.from(payment.toMap())
@@ -1762,6 +1936,9 @@ class SupabaseService {
           logTag: 'upsertPayment-qris (${payment.id})',
         );
         return;
+      }
+      if (!_isPaymentSchemaOrTypeError(e)) {
+        rethrow;
       }
       final livePaymentData = {
         'id': payment.id,
@@ -1782,21 +1959,24 @@ class SupabaseService {
     }
   }
 
-  Future<void> _pushOrderToSupabase(
+  Future<bool> _pushOrderCoreToSupabase(
     OrderModel order,
-    PaymentModel? payment,
-  ) async {
-    final resolvedCustomerUuid = await _resolveRemoteCustomerUuid(
-      explicitCustomerId: order.customerId,
-      customerEmail: AuthService.instance.currentProfile?.email,
-    );
+    PaymentModel? payment, {
+    bool customerUuidAlreadyResolved = false,
+  }) async {
+    final resolvedCustomerUuid = customerUuidAlreadyResolved
+        ? (_isValidUuid(order.customerId) ? order.customerId!.trim() : null)
+        : await _resolveRemoteCustomerUuid(
+            explicitCustomerId: order.customerId,
+            customerEmail: AuthService.instance.currentProfile?.email,
+          );
     final orderData = Map<String, dynamic>.from(order.toMap())
-      ..remove('customer_phone')
-      // Compatibility with the legacy live schema (columns missing on newer
-      // schemas are stripped automatically by _upsertResilient).
-      ..['order_number'] = order.invoiceNumber
-      ..['subtotal'] = order.subtotalAmount
-      ..['tax'] = order.taxAmount;
+      ..remove('customer_phone');
+    if (_ordersIncludeLegacyColumns) {
+      orderData['order_number'] = order.invoiceNumber;
+      orderData['subtotal'] = order.subtotalAmount;
+      orderData['tax'] = order.taxAmount;
+    }
     if (!_isValidUuid(orderData['table_id'])) {
       orderData['table_id'] = null;
     }
@@ -1805,13 +1985,49 @@ class SupabaseService {
       orderData['cashier_id'] = null;
     }
 
+    String? resolveProductUuid(String? rawId, String? name) {
+      if (_isValidUuid(rawId)) return rawId;
+      if (name == null || name.trim().isEmpty) return null;
+      final clean = name.trim().toLowerCase();
+      for (final p in _syncStore.getCachedProducts()) {
+        if (_isValidUuid(p.id) && p.name.trim().toLowerCase() == clean) {
+          return p.id;
+        }
+      }
+      for (final p in _demoProducts) {
+        if (_isValidUuid(p.id) && p.name.trim().toLowerCase() == clean) {
+          return p.id;
+        }
+      }
+      return null;
+    }
+
     final mappedItemsData = order.items.map((e) {
       final itemMap = Map<String, dynamic>.from(e.toMap());
-      if (!_isValidUuid(itemMap['product_id'])) {
-        itemMap['product_id'] = null;
-      }
+      itemMap['product_id'] = resolveProductUuid(e.productId, e.productName);
       return itemMap;
     }).toList();
+
+    Future<void> pushItemsAndPayment({
+      required List<Map<String, dynamic>> itemsPayload,
+      required String itemsTag,
+      required bool toleratePaymentErr,
+    }) async {
+      await Future.wait([
+        if (itemsPayload.isNotEmpty)
+          _upsertResilient(
+            table: 'order_items',
+            payload: itemsPayload,
+            logTag: itemsTag,
+          ),
+        if (payment != null)
+          toleratePaymentErr
+              ? _upsertPaymentRemote(payment).catchError((Object payErr) {
+                  debugPrint('Notice: live payments upsert skipped: $payErr');
+                })
+              : _upsertPaymentRemote(payment),
+      ]);
+    }
 
     bool usedLiveSchema = false;
     try {
@@ -1825,24 +2041,42 @@ class SupabaseService {
         table: 'orders',
         payload: orderData,
         logTag: 'pushOrder (${order.id})',
+        nonStrippableColumns: const {'invoice_number'},
       );
-      if (mappedItemsData.isNotEmpty) {
-        await _upsertResilient(
-          table: 'order_items',
-          payload: mappedItemsData,
-          logTag: 'pushOrderItems (${order.id})',
-        );
-      }
-      if (payment != null) {
-        await _upsertPaymentRemote(payment);
-      }
+      await pushItemsAndPayment(
+        itemsPayload: mappedItemsData,
+        itemsTag: 'pushOrderItems (${order.id})',
+        toleratePaymentErr: false,
+      );
     } catch (schemaErr) {
       final msg = schemaErr.toString().toLowerCase();
-      final isLegacyOrderNumberSchema =
-          (_isMissingColumnError(schemaErr) && msg.contains('invoice_number')) ||
-          msg.contains('order_number');
-      if (!isLegacyOrderNumberSchema) {
+      final isMissingInvoice =
+          _isMissingColumnError(schemaErr) && msg.contains('invoice_number');
+      final isLegacyNotNull =
+          !_isMissingColumnError(schemaErr) &&
+          (msg.contains('order_number') ||
+              msg.contains('subtotal') ||
+              msg.contains('tax'));
+      if (!isMissingInvoice && !isLegacyNotNull) {
         rethrow;
+      }
+      if (isLegacyNotNull && !isMissingInvoice) {
+        _ordersIncludeLegacyColumns = true;
+        orderData['order_number'] = order.invoiceNumber;
+        orderData['subtotal'] = order.subtotalAmount;
+        orderData['tax'] = order.taxAmount;
+        await _upsertResilient(
+          table: 'orders',
+          payload: orderData,
+          logTag: 'pushOrder-hybrid (${order.id})',
+          nonStrippableColumns: const {'invoice_number'},
+        );
+        await pushItemsAndPayment(
+          itemsPayload: mappedItemsData,
+          itemsTag: 'pushOrderItems (${order.id})',
+          toleratePaymentErr: false,
+        );
+        return false;
       }
       usedLiveSchema = true;
       _ordersUseLegacySchema = true;
@@ -1870,7 +2104,7 @@ class SupabaseService {
             (e) => {
               'id': e.id,
               'order_id': order.id,
-              'product_id': _isValidUuid(e.productId) ? e.productId : null,
+              'product_id': resolveProductUuid(e.productId, e.productName),
               'product_name': e.productName,
               'quantity': e.quantity,
               'unit_price': e.unitPrice,
@@ -1884,86 +2118,135 @@ class SupabaseService {
         payload: liveOrderData,
         logTag: 'pushOrder-legacy (${order.id})',
       );
-      if (liveItemsData.isNotEmpty) {
-        await _upsertResilient(
-          table: 'order_items',
-          payload: liveItemsData,
-          logTag: 'pushOrderItems-legacy (${order.id})',
-        );
-      }
-      if (payment != null) {
-        try {
-          await _upsertPaymentRemote(payment);
-        } catch (payErr) {
-          debugPrint('Notice: live payments upsert skipped: $payErr');
-        }
-      }
+      await pushItemsAndPayment(
+        itemsPayload: liveItemsData,
+        itemsTag: 'pushOrderItems-legacy (${order.id})',
+        toleratePaymentErr: true,
+      );
     }
+    return usedLiveSchema;
+  }
 
-    // Ensure stock_movements & product stock are synced without double-deduction
-    if (_isValidUuid(order.id)) {
-      List remoteMoves = [];
-      try {
-        final rows = await client
-            .from('stock_movements')
-            .select()
-            .eq('reference_id', order.id);
-        remoteMoves = rows as List;
-      } catch (_) {}
+  Future<void> _reconcileOrderStockInBackground(
+    OrderModel order, {
+    required bool usedLiveSchema,
+  }) async {
+    if (!_isValidUuid(order.id)) return;
+    List remoteMoves = [];
+    try {
+      final rows = await client
+          .from('stock_movements')
+          .select()
+          .eq('reference_id', order.id)
+          .timeout(_syncTimeout);
+      remoteMoves = rows as List;
+    } catch (_) {}
 
-      final pendingOrderMovements = _syncStore
-          .getUnsyncedStockMovements()
-          .where((m) => m.referenceId == order.id)
+    final pendingOrderMovements = _syncStore
+        .getUnsyncedStockMovements()
+        .where((m) => m.referenceId == order.id)
+        .toList();
+
+    for (final mov in pendingOrderMovements) {
+      if (!_isValidUuid(mov.productId)) {
+        await _syncStore.markStockMovementSynced(mov.id);
+        continue;
+      }
+      final matchingRemote = remoteMoves
+          .where((r) => r['product_id']?.toString() == mov.productId)
           .toList();
-
-      for (final mov in pendingOrderMovements) {
-        if (!_isValidUuid(mov.productId)) {
-          await _syncStore.markStockMovementSynced(mov.id);
-          continue;
-        }
-        final matchingRemote = remoteMoves
-            .where((r) => r['product_id']?.toString() == mov.productId)
-            .toList();
-        if (matchingRemote.isNotEmpty) {
-          // DB trigger handled stock deduction & movement insert; deduplicate local record
-          final remoteRow = StockMovementModel.fromMap(
-            Map<String, dynamic>.from(matchingRemote.first),
-          );
-          if (_isValidUuid(mov.actorId) && remoteRow.actorId == null) {
-            try {
-              await client
-                  .from('stock_movements')
-                  .update({'created_by': mov.actorId})
-                  .eq('id', remoteRow.id);
-            } catch (_) {}
-          }
-          await _syncStore.replaceStockMovementWithRemote(
-            localId: mov.id,
-            remote: remoteRow.copyWith(
-              actorId: remoteRow.actorId ?? mov.actorId,
-              actorName: remoteRow.actorName ?? mov.actorName,
-              productName: mov.productName,
-            ),
-          );
-          await _syncStore.markProductSynced(mov.productId);
-        } else {
-          // DB trigger did not run; push stock update & stock_movement directly
+      if (matchingRemote.isNotEmpty) {
+        // DB trigger handled stock deduction & movement insert; deduplicate local record.
+        final remoteRow = StockMovementModel.fromMap(
+          Map<String, dynamic>.from(matchingRemote.first),
+        );
+        if (_isValidUuid(mov.actorId) && remoteRow.actorId == null) {
           try {
-            final prodCol = usedLiveSchema ? 'current_stock' : 'stock';
             await client
-                .from('products')
-                .update({
-                  prodCol: mov.stockAfter,
-                  'is_active': mov.stockAfter > 0,
-                })
-                .eq('id', mov.productId);
-            await _syncStore.markProductSynced(mov.productId);
+                .from('stock_movements')
+                .update({'created_by': mov.actorId})
+                .eq('id', remoteRow.id)
+                .timeout(_syncTimeout);
           } catch (_) {}
-          await _upsertMovementPayload(mov);
-          await _syncStore.markStockMovementSynced(mov.id);
         }
+        await _syncStore.replaceStockMovementWithRemote(
+          localId: mov.id,
+          remote: remoteRow.copyWith(
+            actorId: remoteRow.actorId ?? mov.actorId,
+            actorName: remoteRow.actorName ?? mov.actorName,
+            productName: mov.productName,
+          ),
+        );
+        await _syncStore.markProductSynced(mov.productId);
+      } else {
+        // DB trigger did not run; push stock update & stock_movement directly.
+        try {
+          final prodCol = usedLiveSchema ? 'current_stock' : 'stock';
+          await client
+              .from('products')
+              .update({
+                prodCol: mov.stockAfter,
+                'is_active': mov.stockAfter > 0,
+              })
+              .eq('id', mov.productId)
+              .timeout(_syncTimeout);
+          await _syncStore.markProductSynced(mov.productId);
+        } catch (_) {}
+        await _upsertMovementPayload(mov);
+        await _syncStore.markStockMovementSynced(mov.id);
       }
     }
+  }
+
+  Future<void> _pushOrderToSupabase(
+    OrderModel order,
+    PaymentModel? payment,
+  ) async {
+    final usedLiveSchema = await _pushOrderCoreToSupabase(order, payment);
+    await _reconcileOrderStockInBackground(
+      order,
+      usedLiveSchema: usedLiveSchema,
+    );
+  }
+
+  /// Ensures [order] and its items/payment row are persisted in Supabase before
+  /// invoking Midtrans charge/retry, recovering if initial push timed out.
+  Future<void> ensureOrderSynced(OrderModel order) async {
+    if (!isConnected && !(await ensureConnected())) {
+      throw StateError(
+        'Koneksi Supabase tidak tersedia. Pastikan perangkat terhubung ke internet.',
+      );
+    }
+    await _syncStore.ensureLoaded();
+    final isLocalUnsynced = _syncStore.getUnsyncedOrders().any(
+      (o) => o.id == order.id,
+    );
+    var needsRemotePush = isLocalUnsynced;
+    if (!needsRemotePush) {
+      final existingRemote = await client
+          .from('orders')
+          .select('id')
+          .eq('id', order.id)
+          .limit(1)
+          .timeout(_syncTimeout);
+      needsRemotePush = existingRemote.isEmpty;
+    }
+    if (!needsRemotePush) return;
+
+    final pendingPayment =
+        _syncStore.getPaymentForOrder(order.id) ??
+        PaymentModel(
+          id: const Uuid().v4(),
+          orderId: order.id,
+          paymentMethod: order.resolvedPaymentMethod,
+          amountPaid: order.totalAmount,
+          changeAmount: 0,
+          paymentStatus: 'pending',
+          paidAt: order.createdAt,
+        );
+    await _pushOrderToSupabase(order, pendingPayment).timeout(_syncTimeout);
+    await _syncStore.markOrderAndChildrenSynced(order.id);
+    _localFallbackOrders.removeWhere((o) => o.id == order.id);
   }
 
   List<OrderModel> _collectMergedLocalOrders() {
@@ -2433,14 +2716,25 @@ class SupabaseService {
       isSynced: 0,
     );
 
-    // 1. Always persist order, owner link & payment locally first with is_synced = 0
-    await _syncStore.upsertOrder(order, isSynced: 0);
+    final deferLocalPersist = awaitRemotePush && isConnected;
+
+    // 1. Persist order, owner link & payment in memory (defer disk flush for critical digital checkout)
+    await _syncStore.upsertOrder(
+      order,
+      isSynced: 0,
+      deferPersist: deferLocalPersist,
+    );
     await _syncStore.linkOrderOwner(
       orderId,
       customerId: effectiveCustomerId,
       email: effectiveCustomerEmail,
+      deferPersist: deferLocalPersist,
     );
-    await _syncStore.upsertPayment(payment, isSynced: 0);
+    await _syncStore.upsertPayment(
+      payment,
+      isSynced: 0,
+      deferPersist: deferLocalPersist,
+    );
 
     // 2. Always deduct local cached stock & record OUT mutation log (`qty_change` negative)
     final resolvedActorId = _resolveCurrentActorId(cashierId ?? customerId);
@@ -2463,7 +2757,11 @@ class SupabaseService {
               updatedAt: now,
             );
             _demoProducts[pIdx] = updatedProd;
-            await _syncStore.upsertProduct(updatedProd, isSynced: 0);
+            await _syncStore.upsertProduct(
+              updatedProd,
+              isSynced: 0,
+              deferPersist: deferLocalPersist,
+            );
 
             final outMovement = StockMovementModel(
               id: const Uuid().v4(),
@@ -2481,7 +2779,11 @@ class SupabaseService {
               isSynced: 0,
             );
             _demoStockMovements.insert(0, outMovement);
-            await _syncStore.upsertStockMovement(outMovement, isSynced: 0);
+            await _syncStore.upsertStockMovement(
+              outMovement,
+              isSynced: 0,
+              deferPersist: deferLocalPersist,
+            );
           }
         } else {
           // Product not in _demoProducts cache yet (live Supabase item): still log OUT movement cleanly
@@ -2501,13 +2803,27 @@ class SupabaseService {
             isSynced: 0,
           );
           _demoStockMovements.insert(0, outMovement);
-          await _syncStore.upsertStockMovement(outMovement, isSynced: 0);
+          await _syncStore.upsertStockMovement(
+            outMovement,
+            isSynced: 0,
+            deferPersist: deferLocalPersist,
+          );
         }
       }
     }
 
     _productsStreamController.add(List.from(_demoProducts));
-    _stockMovementsStreamController.add(await fetchStockMovementsOfflineSafe());
+    if (deferLocalPersist) {
+      unawaited(
+        fetchStockMovementsOfflineSafe().then(
+          _stockMovementsStreamController.add,
+        ),
+      );
+    } else {
+      _stockMovementsStreamController.add(
+        await fetchStockMovementsOfflineSafe(),
+      );
+    }
 
     if (isConnected) {
       _localFallbackOrders.insert(0, order);
@@ -2540,13 +2856,30 @@ class SupabaseService {
 
       if (awaitRemotePush) {
         try {
-          await _pushOrderToSupabase(
+          final usedLiveSchema = await _pushOrderCoreToSupabase(
             order,
             payment,
+            customerUuidAlreadyResolved: true,
           ).timeout(const Duration(seconds: 15));
-          await _syncStore.markOrderAndChildrenSynced(order.id);
+          await _syncStore.markOrderAndChildrenSynced(
+            order.id,
+            deferPersist: true,
+          );
           _localFallbackOrders.removeWhere((o) => o.id == order.id);
           unawaited(() async {
+            try {
+              await _reconcileOrderStockInBackground(
+                order,
+                usedLiveSchema: usedLiveSchema,
+              );
+            } catch (e) {
+              debugPrint(
+                'Notice: background stock reconcile (${order.id}): $e',
+              );
+            }
+            try {
+              await _syncStore.persistCheckoutState();
+            } catch (_) {}
             try {
               await Future.wait([
                 fetchOrders(),
@@ -2559,10 +2892,10 @@ class SupabaseService {
           debugPrint(
             'Error createOrder awaitRemotePush (saved offline is_synced=0): $e',
           );
+          unawaited(_syncStore.persistCheckoutState());
         }
       } else {
-        // The order is already persisted locally (is_synced=0). Push to Supabase
-        // in the background so checkout doesn't block on network/schema retries.
+        // Push in the background so cash/POS checkout doesn't block on network retries.
         unawaited(pushTask());
       }
       if (initialStatus == OrderStatuses.pending) {
@@ -2590,10 +2923,15 @@ class SupabaseService {
   }
 
   bool _isOfflineNetworkError(Object error) {
-    if (!kIsWeb && error is SocketException) return true;
+    if (!kIsWeb && (error is SocketException || error is HttpException)) {
+      return true;
+    }
     if (error is TimeoutException) return true;
+    if (error.runtimeType.toString().contains('ClientException')) return true;
     final lower = error.toString().toLowerCase();
     return lower.contains('socketexception') ||
+        lower.contains('httpexception') ||
+        lower.contains('clientexception') ||
         lower.contains('failed host lookup') ||
         lower.contains('connection refused') ||
         lower.contains('connection reset') ||
@@ -3396,6 +3734,9 @@ class SupabaseService {
   void resetOrdersForTest() {
     _demoOrders.clear();
     _localFallbackOrders.clear();
+    _knownMissingColumnsByTable.clear();
+    _ordersUseLegacySchema = false;
+    _ordersIncludeLegacyColumns = false;
     _lastOrderError = null;
     _ordersStreamController.add(const []);
   }

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import '../models/order_model.dart';
@@ -42,7 +43,6 @@ class MidtransChargeResult {
   });
 
   bool get hasQr =>
-      (sandboxScanUrl != null && sandboxScanUrl!.trim().isNotEmpty) ||
       (qrString != null && qrString!.trim().isNotEmpty) ||
       (qrUrl != null && qrUrl!.trim().isNotEmpty);
 
@@ -95,7 +95,7 @@ class MidtransPaymentService {
     String bank = 'bca',
     String? customerEmail,
   }) async {
-    if (!_sb.isConnected) {
+    if (!_sb.isConnected && !(await _sb.ensureConnected())) {
       return const MidtransChargeResult(
         success: false,
         errorMessage:
@@ -151,6 +151,54 @@ class MidtransPaymentService {
         expiresAt = DateTime.tryParse(data['expires_at'].toString())?.toLocal();
       }
 
+      final resolvedPaymentType =
+          (data['payment_type']?.toString() ?? paymentType)
+              .trim()
+              .toLowerCase();
+      final rawTxStatus =
+          (data['transaction_status']?.toString() ?? 'pending')
+              .trim()
+              .toLowerCase();
+      final isAlreadySettled =
+          data['already_paid'] == true ||
+          rawTxStatus == 'settlement' ||
+          rawTxStatus == 'capture';
+
+      final rawQrString = data['qr_string']?.toString().trim();
+      final rawQrUrl = data['qr_url']?.toString().trim();
+      final rawVaNumber = data['va_number']?.toString().trim();
+      final qrString =
+          (rawQrString != null && rawQrString.isNotEmpty) ? rawQrString : null;
+      final qrUrl =
+          (rawQrUrl != null && rawQrUrl.isNotEmpty) ? rawQrUrl : null;
+      final vaNumber =
+          (rawVaNumber != null && rawVaNumber.isNotEmpty) ? rawVaNumber : null;
+
+      final requestedType = paymentType.trim().toLowerCase();
+      final isTransferCharge =
+          requestedType == 'transfer' ||
+          requestedType == 'bank_transfer' ||
+          resolvedPaymentType == 'transfer' ||
+          resolvedPaymentType == 'bank_transfer' ||
+          resolvedPaymentType == 'echannel';
+
+      if (!isAlreadySettled) {
+        if (!isTransferCharge && qrString == null && qrUrl == null) {
+          return const MidtransChargeResult(
+            success: false,
+            errorMessage:
+                'Kode QRIS belum diterima dari server. Silakan coba generate ulang.',
+          );
+        }
+        if (isTransferCharge && vaNumber == null) {
+          return const MidtransChargeResult(
+            success: false,
+            errorMessage:
+                'Nomor Virtual Account belum diterima dari server. Silakan coba generate ulang.',
+          );
+        }
+      }
+
       return MidtransChargeResult(
         success: true,
         orderId: data['order_id']?.toString() ?? order.id,
@@ -161,14 +209,21 @@ class MidtransPaymentService {
         paymentType: data['payment_type']?.toString() ?? paymentType,
         grossAmount:
             (data['gross_amount'] as num?)?.toDouble() ?? order.totalAmount,
-        qrString: data['qr_string']?.toString(),
-        qrUrl: data['qr_url']?.toString(),
-        vaNumber: data['va_number']?.toString(),
+        qrString: qrString,
+        qrUrl: qrUrl,
+        vaNumber: vaNumber,
         bankName: data['bank_name']?.toString(),
         expiresAt: expiresAt,
         isSandbox: data['is_sandbox'] == true,
         sandboxScanUrl: data['sandbox_scan_url']?.toString(),
         simulatorUrl: data['simulator_url']?.toString(),
+      );
+    } on TimeoutException {
+      debugPrint('Midtrans createCharge timeout');
+      return const MidtransChargeResult(
+        success: false,
+        errorMessage:
+            'Koneksi ke server Midtrans timeout. Silakan coba generate ulang.',
       );
     } on FunctionException catch (e) {
       debugPrint('Midtrans createCharge FunctionException: $e');
@@ -195,7 +250,7 @@ class MidtransPaymentService {
     required String midtransOrderId,
     String? customerEmail,
   }) async {
-    if (!_sb.isConnected) {
+    if (!_sb.isConnected && !(await _sb.ensureConnected())) {
       return const MidtransStatusResult(
         errorMessage: 'Tidak terhubung ke Supabase.',
       );
@@ -253,7 +308,7 @@ class MidtransPaymentService {
     required String midtransOrderId,
     String? customerEmail,
   }) async {
-    if (!_sb.isConnected) {
+    if (!_sb.isConnected && !(await _sb.ensureConnected())) {
       return const MidtransStatusResult(
         errorMessage: 'Tidak terhubung ke Supabase.',
       );
@@ -315,7 +370,7 @@ class MidtransPaymentService {
   /// Returns a camera-scannable Sandbox scan-to-pay URL for an existing pending order.
   /// Returns null in production mode.
   Future<String?> getSandboxScanUrl(String orderId) async {
-    if (!_sb.isConnected) return null;
+    if (!_sb.isConnected && !(await _sb.ensureConnected())) return null;
     try {
       final response = await _sb.client.functions
           .invoke(
@@ -339,7 +394,7 @@ class MidtransPaymentService {
 
   /// Checks Supabase `payments` row directly (fast check when webhook already updated DB).
   Future<Map<String, dynamic>?> fetchPaymentRow(String orderId) async {
-    if (!_sb.isConnected) return null;
+    if (!_sb.isConnected && !(await _sb.ensureConnected())) return null;
     try {
       final rows = await _sb.client
           .from('payments')
@@ -405,7 +460,7 @@ class MidtransPaymentService {
       );
     }
 
-    if (!_sb.isConnected) {
+    if (!_sb.isConnected && !(await _sb.ensureConnected())) {
       return const InvoiceEmailResult(
         sent: false,
         message: 'Tidak terhubung ke server untuk mengirim email.',

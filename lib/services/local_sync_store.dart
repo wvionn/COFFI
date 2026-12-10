@@ -292,6 +292,7 @@ class LocalSyncStore {
     String orderId, {
     String? customerId,
     String? email,
+    bool deferPersist = false,
   }) async {
     await ensureLoaded();
     bool changed = false;
@@ -311,7 +312,7 @@ class LocalSyncStore {
         changed = true;
       }
     }
-    if (changed) {
+    if (changed && !deferPersist) {
       await _persistOrderOwners();
     }
   }
@@ -380,7 +381,11 @@ class LocalSyncStore {
   // LOCAL WRITE OPERATIONS (always mark is_synced = 0 unless explicitly synced)
   // -------------------------------------------------------------------------
 
-  Future<void> upsertProduct(ProductModel product, {int isSynced = 0}) async {
+  Future<void> upsertProduct(
+    ProductModel product, {
+    int isSynced = 0,
+    bool deferPersist = false,
+  }) async {
     await ensureLoaded();
     _pendingDeletedProductIds.remove(product.id);
     _products[product.id] = product.copyWith(
@@ -388,8 +393,10 @@ class LocalSyncStore {
       updatedAt: product.updatedAt ?? DateTime.now(),
     );
     _emitStatus();
-    await _persistProducts();
-    await _persistDeletedProducts();
+    if (!deferPersist) {
+      await _persistProducts();
+      await _persistDeletedProducts();
+    }
   }
 
   Future<void> markProductSynced(String productId) async {
@@ -416,7 +423,11 @@ class LocalSyncStore {
     }
   }
 
-  Future<void> upsertOrder(OrderModel order, {int isSynced = 0}) async {
+  Future<void> upsertOrder(
+    OrderModel order, {
+    int isSynced = 0,
+    bool deferPersist = false,
+  }) async {
     await ensureLoaded();
     final updatedItems = order.items
         .map((i) => i.copyWith(isSynced: isSynced))
@@ -431,27 +442,41 @@ class LocalSyncStore {
         cid.isNotEmpty &&
         _orderOwnerByOrderId[order.id] != cid) {
       _orderOwnerByOrderId[order.id] = cid;
-      await _persistOrderOwners();
+      if (!deferPersist) {
+        await _persistOrderOwners();
+      }
     }
     _emitStatus();
-    await _persistOrders();
+    if (!deferPersist) {
+      await _persistOrders();
+    }
   }
 
-  Future<void> upsertPayment(PaymentModel payment, {int isSynced = 0}) async {
+  Future<void> upsertPayment(
+    PaymentModel payment, {
+    int isSynced = 0,
+    bool deferPersist = false,
+  }) async {
     await ensureLoaded();
     _payments[payment.id] = payment.copyWith(isSynced: isSynced);
     _emitStatus();
-    await _persistPayments();
+    if (!deferPersist) {
+      await _persistPayments();
+    }
   }
 
-  Future<void> markOrderAndChildrenSynced(String orderId) async {
+  Future<void> markOrderAndChildrenSynced(
+    String orderId, {
+    bool deferPersist = false,
+  }) async {
     final existing = _orders[orderId];
+    bool changedOrder = false;
     if (existing != null) {
       _orders[orderId] = existing.copyWith(
         isSynced: 1,
         items: existing.items.map((i) => i.copyWith(isSynced: 1)).toList(),
       );
-      await _persistOrders();
+      changedOrder = true;
     }
     bool changedPay = false;
     for (final entry in _payments.entries.toList()) {
@@ -460,8 +485,25 @@ class LocalSyncStore {
         changedPay = true;
       }
     }
-    if (changedPay) await _persistPayments();
     _emitStatus();
+    if (!deferPersist) {
+      await Future.wait([
+        if (changedOrder) _persistOrders(),
+        if (changedPay) _persistPayments(),
+      ]);
+    }
+  }
+
+  /// Flushes checkout-related local caches in parallel after a deferred write.
+  Future<void> persistCheckoutState() async {
+    await Future.wait([
+      _persistOrders(),
+      _persistOrderOwners(),
+      _persistPayments(),
+      _persistProducts(),
+      _persistDeletedProducts(),
+      _persistMovements(),
+    ]);
   }
 
   Future<void> markOrderItemSynced(String orderId, String itemId) async {
@@ -486,11 +528,14 @@ class LocalSyncStore {
   Future<void> upsertStockMovement(
     StockMovementModel movement, {
     int isSynced = 0,
+    bool deferPersist = false,
   }) async {
     await ensureLoaded();
     _stockMovements[movement.id] = movement.copyWith(isSynced: isSynced);
     _emitStatus();
-    await _persistMovements();
+    if (!deferPersist) {
+      await _persistMovements();
+    }
   }
 
   Future<void> markStockMovementSynced(String movementId) async {
