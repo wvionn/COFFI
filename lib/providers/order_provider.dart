@@ -31,15 +31,33 @@ class OrderProvider extends ChangeNotifier {
   String? get errorMessage => _errorMessage;
   String? get lastSyncedProfileId => _lastSyncedProfileId;
 
-  // Kitchen KDS & Cashier categorizations
+  // Kitchen KDS & Cashier categorizations (FIFO deterministic ordering so tickets never jump)
   List<OrderModel> get waitingValidationOrders =>
       _orders.where((o) => o.isWaitingValidation).toList();
   List<OrderModel> get newKitchenOrders =>
       _orders.where((o) => o.isPending).toList();
   List<OrderModel> get inProgressKitchenOrders =>
       _orders.where((o) => o.isProcessing).toList();
-  List<OrderModel> get readyKitchenOrders =>
-      _orders.where((o) => o.isReady).toList();
+
+  /// Combined active kitchen preparation queue (both `pending` & `diproses`)
+  /// sorted oldest-first (FIFO) so cards never jump around during updates.
+  List<OrderModel> get kitchenProcessingOrders {
+    final list = _orders.where((o) => o.isPending || o.isProcessing).toList();
+    list.sort((a, b) {
+      final cmp = a.createdAt.compareTo(b.createdAt);
+      return cmp != 0 ? cmp : a.id.compareTo(b.id);
+    });
+    return list;
+  }
+
+  List<OrderModel> get readyKitchenOrders {
+    final list = _orders.where((o) => o.isReady).toList();
+    list.sort((a, b) {
+      final cmp = a.createdAt.compareTo(b.createdAt);
+      return cmp != 0 ? cmp : a.id.compareTo(b.id);
+    });
+    return list;
+  }
   List<OrderModel> get deliveringOrders =>
       _orders.where((o) => o.isDelivering).toList();
   List<OrderModel> get completedOrders =>
@@ -183,13 +201,13 @@ class OrderProvider extends ChangeNotifier {
   }
 
   /// Optimistically promotes a paid digital order from `menunggu_validasi`
-  /// directly to `pending` (Kitchen queue) without requiring Kasir validation.
+  /// directly to `diproses` (Kitchen PROSES tab) without requiring Kasir validation.
   void markOrderPaidLocally(String orderId) {
     final idx = _orders.indexWhere((o) => o.id == orderId);
     if (idx == -1) return;
     final updated = _orders[idx].copyWith(
       status: _orders[idx].isWaitingValidation
-          ? OrderStatuses.pending
+          ? OrderStatuses.processing
           : _orders[idx].status,
       paymentStatus: 'paid',
       paidAt: _orders[idx].paidAt ?? DateTime.now(),
@@ -260,36 +278,26 @@ class OrderProvider extends ChangeNotifier {
   ) async {
     final nextVal = !currentVal;
     final idx = _orders.indexWhere((o) => o.id == orderId);
-    if (idx != -1) {
-      final order = _orders[idx];
-      final updatedItems = order.items
-          .map(
-            (item) =>
-                item.id == itemId ? item.copyWith(isCompleted: nextVal) : item,
-          )
-          .toList();
-      _orders[idx] = order.copyWith(items: updatedItems);
-      notifyListeners();
-    }
-    return await _service.toggleOrderItemCompleted(orderId, itemId, nextVal);
-  }
-
-  /// Completes kitchen preparation regardless of manual checklist state:
-  /// marks all items as completed and transitions status to [OrderStatuses.ready].
-  Future<bool> completeKitchenOrder(String orderId) async {
-    final idx = _orders.indexWhere((o) => o.id == orderId);
     OrderModel? previousOrder;
     if (idx != -1) {
       previousOrder = _orders[idx];
-      final completedItems = previousOrder.items
-          .map((item) => item.copyWith(isCompleted: true))
-          .toList();
-      _orders[idx] = previousOrder.copyWith(items: completedItems);
+      final updatedItems = LocalSyncStore.sortOrderItems(
+        previousOrder.items
+            .map(
+              (item) => item.id == itemId
+                  ? item.copyWith(isCompleted: nextVal)
+                  : item,
+            )
+            .toList(),
+      );
+      _orders[idx] = previousOrder.copyWith(items: updatedItems);
       notifyListeners();
     }
-
-    await _service.markAllOrderItemsCompleted(orderId);
-    final ok = await updateStatus(orderId, OrderStatuses.ready);
+    final ok = await _service.toggleOrderItemCompleted(
+      orderId,
+      itemId,
+      nextVal,
+    );
     if (!ok && previousOrder != null) {
       final rollbackIdx = _orders.indexWhere((o) => o.id == orderId);
       if (rollbackIdx != -1) {
@@ -298,6 +306,43 @@ class OrderProvider extends ChangeNotifier {
       }
     }
     return ok;
+  }
+
+  /// Completes kitchen preparation atomically: transitions status to
+  /// [OrderStatuses.ready] first (so incoming Realtime `order_items` events
+  /// never bounce the ticket back to PROSES) and marks all items completed.
+  Future<bool> completeKitchenOrder(String orderId) async {
+    final idx = _orders.indexWhere((o) => o.id == orderId);
+    OrderModel? previousOrder;
+    if (idx != -1) {
+      previousOrder = _orders[idx];
+      final completedItems = LocalSyncStore.sortOrderItems(
+        previousOrder.items
+            .map((item) => item.copyWith(isCompleted: true))
+            .toList(),
+      );
+      _orders[idx] = previousOrder.copyWith(
+        status: OrderStatuses.ready,
+        items: completedItems,
+        updatedAt: DateTime.now(),
+      );
+      notifyListeners();
+    }
+
+    final ok = await updateStatus(orderId, OrderStatuses.ready);
+    if (ok) {
+      unawaited(_service.markAllOrderItemsCompleted(orderId));
+      return true;
+    }
+
+    if (previousOrder != null) {
+      final rollbackIdx = _orders.indexWhere((o) => o.id == orderId);
+      if (rollbackIdx != -1) {
+        _orders[rollbackIdx] = previousOrder;
+        notifyListeners();
+      }
+    }
+    return false;
   }
 
   static String _normalizePersonName(String? raw) {

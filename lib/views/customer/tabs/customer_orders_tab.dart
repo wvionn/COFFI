@@ -703,9 +703,9 @@ class _CustomerOrdersTabState extends State<CustomerOrdersTab> {
       case OrderStatuses.waitingValidation:
         if (order.isPaymentPaid) {
           return const _OrderStatusBadge(
-            label: 'Diterima • Antre Dapur',
-            color: AppColors.figmaCoffee,
-            icon: Icons.receipt_long_rounded,
+            label: 'Diproses Dapur',
+            color: AppColors.coldBrewBlue,
+            icon: Icons.soup_kitchen_outlined,
           );
         }
         return const _OrderStatusBadge(
@@ -714,11 +714,6 @@ class _CustomerOrdersTabState extends State<CustomerOrdersTab> {
           icon: Icons.schedule,
         );
       case OrderStatuses.pending:
-        return const _OrderStatusBadge(
-          label: 'Diterima • Antre Dapur',
-          color: AppColors.figmaCoffee,
-          icon: Icons.receipt_long_rounded,
-        );
       case OrderStatuses.processing:
         return const _OrderStatusBadge(
           label: 'Diproses Dapur',

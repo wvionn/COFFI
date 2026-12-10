@@ -257,6 +257,12 @@ class SupabaseService {
   }
 
   bool _isPullingOrders = false;
+  int _ordersMutationEpoch = 0;
+  Future<List<OrderModel>>? _inFlightOrdersFetch;
+
+  void _bumpOrdersMutationEpoch() {
+    _ordersMutationEpoch++;
+  }
 
   void _startAutoSyncTimer() {
     if (_isFlutterTest) return;
@@ -326,16 +332,25 @@ class SupabaseService {
                   oid.isNotEmpty) {
                 if (previousCachedOrder != null &&
                     previousCachedOrder.isSynced == 1) {
-                  final patched = OrderModel.fromMap(
+                  var patched = OrderModel.fromMap(
                     newRecord,
-                    items: previousCachedOrder.items,
+                    items: LocalSyncStore.sortOrderItems(
+                      previousCachedOrder.items,
+                    ),
                     paymentMethod: previousCachedOrder.paymentMethod,
                     paymentStatus: previousCachedOrder.paymentStatus,
                     midtransOrderId: previousCachedOrder.midtransOrderId,
                     paymentReference: previousCachedOrder.paymentReference,
                     paidAt: previousCachedOrder.paidAt,
                   );
-                  await _syncStore.upsertOrder(patched, isSynced: 1);
+                  if (patched.isPaymentPaid && patched.isWaitingValidation) {
+                    patched = patched.copyWith(status: OrderStatuses.processing);
+                  }
+                  await _syncStore.upsertOrder(
+                    patched,
+                    isSynced: 1,
+                    preserveItemSyncFlags: true,
+                  );
                   _ordersStreamController.add(_collectMergedLocalOrders());
                 }
               }
@@ -391,6 +406,28 @@ class SupabaseService {
                     orderId: parentOrderId,
                   );
                   _ordersStreamController.add(_collectMergedLocalOrders());
+                }
+                await fetchOrders();
+                return;
+              }
+              if (payload.eventType == PostgresChangeEvent.update) {
+                final itemId = payload.newRecord['id']?.toString() ?? '';
+                final orderId = payload.newRecord['order_id']?.toString() ?? '';
+                final rawCompleted = payload.newRecord['is_completed'];
+                if (itemId.isNotEmpty &&
+                    orderId.isNotEmpty &&
+                    rawCompleted is bool) {
+                  final changed = await _syncStore.updateOrderItemCompleted(
+                    orderId,
+                    itemId,
+                    rawCompleted,
+                    isSynced: 1,
+                    onlyIfClean: true,
+                  );
+                  if (changed) {
+                    _ordersStreamController.add(_collectMergedLocalOrders());
+                  }
+                  return;
                 }
               }
               await fetchOrders();
@@ -1172,6 +1209,7 @@ class SupabaseService {
 
   Future<bool> toggleProductSoldOut(String productId, bool isSoldOut) async {
     final index = _demoProducts.indexWhere((p) => p.id == productId);
+    final previousProduct = index != -1 ? _demoProducts[index] : null;
     if (index != -1) {
       final updated = _demoProducts[index].copyWith(
         isActive: !isSoldOut,
@@ -1179,6 +1217,10 @@ class SupabaseService {
         updatedAt: DateTime.now(),
       );
       _demoProducts[index] = updated;
+      _demoProducts.sort((a, b) {
+        final nameCmp = a.name.toLowerCase().compareTo(b.name.toLowerCase());
+        return nameCmp != 0 ? nameCmp : a.id.compareTo(b.id);
+      });
       await _syncStore.upsertProduct(updated, isSynced: 0);
       _productsStreamController.add(
         _mergeCachedBarcodes(List.from(_demoProducts)),
@@ -1187,19 +1229,44 @@ class SupabaseService {
 
     if (isConnected && _isValidUuid(productId)) {
       try {
-        await client
+        final rows = await client
             .from('products')
             .update({'is_active': !isSoldOut})
-            .eq('id', productId);
-        await _syncStore.markProductSynced(productId);
-        if (index != -1) {
-          _demoProducts[index] = _demoProducts[index].copyWith(isSynced: 1);
+            .eq('id', productId)
+            .select('id, is_active')
+            .timeout(_syncTimeout);
+        if ((rows as List).isEmpty) {
+          throw StateError(
+            'Perubahan status menu ditolak RLS Supabase (0 baris diperbarui).',
+          );
         }
-        await fetchProducts();
+        await _syncStore.markProductSynced(productId);
+        final syncedIdx = _demoProducts.indexWhere((p) => p.id == productId);
+        if (syncedIdx != -1) {
+          _demoProducts[syncedIdx] = _demoProducts[syncedIdx].copyWith(
+            isSynced: 1,
+          );
+        }
         return true;
       } catch (e) {
-        debugPrint('Error toggleProductSoldOut (queued offline): $e');
-        return index != -1;
+        debugPrint('Error toggleProductSoldOut: $e');
+        if (_isOfflineNetworkError(e)) {
+          return index != -1;
+        }
+        if (previousProduct != null) {
+          final rbIdx = _demoProducts.indexWhere((p) => p.id == productId);
+          if (rbIdx != -1) {
+            _demoProducts[rbIdx] = previousProduct;
+          }
+          await _syncStore.upsertProduct(
+            previousProduct,
+            isSynced: previousProduct.isSynced,
+          );
+          _productsStreamController.add(
+            _mergeCachedBarcodes(List.from(_demoProducts)),
+          );
+        }
+        return false;
       }
     }
 
@@ -1630,6 +1697,10 @@ class SupabaseService {
         combined.add(d);
       }
     }
+    combined.sort((a, b) {
+      final nameCmp = a.name.toLowerCase().compareTo(b.name.toLowerCase());
+      return nameCmp != 0 ? nameCmp : a.id.compareTo(b.id);
+    });
     return _mergeCachedBarcodes(combined);
   }
 
@@ -2112,7 +2183,31 @@ class SupabaseService {
     String? filterCustomerId,
     String? filterCustomerName,
   }) async {
+    if (_inFlightOrdersFetch != null && remoteOrdersOverrideForTest == null) {
+      return await _inFlightOrdersFetch!;
+    }
+    final future = _fetchOrdersInternal(
+      filterCustomerId: filterCustomerId,
+      filterCustomerName: filterCustomerName,
+    );
+    if (remoteOrdersOverrideForTest == null) {
+      _inFlightOrdersFetch = future;
+    }
+    try {
+      return await future;
+    } finally {
+      if (identical(_inFlightOrdersFetch, future)) {
+        _inFlightOrdersFetch = null;
+      }
+    }
+  }
+
+  Future<List<OrderModel>> _fetchOrdersInternal({
+    String? filterCustomerId,
+    String? filterCustomerName,
+  }) async {
     await _syncStore.ensureLoaded();
+    final startEpoch = _ordersMutationEpoch;
     if (remoteOrdersOverrideForTest != null) {
       try {
         final remoteOrders = await remoteOrdersOverrideForTest!();
@@ -2328,6 +2423,7 @@ class SupabaseService {
 
         // Cache product names so live Supabase order_items (without product_name col) still display real names
         final Map<String, String> productNameById = {
+          for (final p in _syncStore.getCachedProducts()) p.id: p.name,
           for (final p in _demoProducts) p.id: p.name,
         };
         if (orderRows.isNotEmpty) {
@@ -2407,6 +2503,19 @@ class SupabaseService {
           }
         }
 
+        // Sort each order's items deterministically so toggling is_completed in Postgres
+        // never causes menu items to jump positions in Dapur KDS.
+        for (final entry in itemsByOrderId.entries) {
+          itemsByOrderId[entry.key] = LocalSyncStore.sortOrderItems(entry.value);
+        }
+
+        // If a local order/checklist mutation occurred while this fetch was in-flight,
+        // avoid emitting a stale snapshot that would bounce tickets or checkmarks back.
+        if (_ordersMutationEpoch != startEpoch) {
+          final currentLocal = _collectMergedLocalOrders();
+          return currentLocal;
+        }
+
         final List<OrderModel> remoteOrders = orderRows.map((o) {
           final oid = o['id']?.toString() ?? '';
           final order = OrderModel.fromMap(
@@ -2419,7 +2528,7 @@ class SupabaseService {
             paidAt: paidAtByOrderId[oid],
           );
           if (order.isPaymentPaid && order.isWaitingValidation) {
-            return order.copyWith(status: OrderStatuses.pending);
+            return order.copyWith(status: OrderStatuses.processing);
           }
           return order;
         }).toList();
@@ -2878,6 +2987,7 @@ class SupabaseService {
 
   Future<bool> updateOrderStatus(String orderId, String newStatus) async {
     _lastOrderError = null;
+    _bumpOrdersMutationEpoch();
     final canonicalStatus = OrderStatuses.normalize(newStatus);
     final now = DateTime.now();
 
@@ -3007,13 +3117,47 @@ class SupabaseService {
         final hasFullOrderFields =
             returnedMap['invoice_number'] != null ||
             returnedMap['order_number'] != null;
+        final List<OrderItemModel>? resolvedReturnedItems = () {
+          final prevItems = previousOrder?.items ?? const <OrderItemModel>[];
+          final parsedRaw = OrderModel.fromMap(returnedMap).items;
+          if (parsedRaw.isEmpty) {
+            return prevItems.isNotEmpty
+                ? LocalSyncStore.sortOrderItems(prevItems)
+                : null;
+          }
+          final prevById = {for (final i in prevItems) i.id: i};
+          final prodNameById = {
+            for (final p in _syncStore.getCachedProducts()) p.id: p.name,
+            for (final p in _demoProducts) p.id: p.name,
+          };
+          return LocalSyncStore.sortOrderItems(
+            parsedRaw.map((item) {
+              final hasGenericName =
+                  item.productName.trim().isEmpty ||
+                  item.productName.trim().toLowerCase() == 'item';
+              if (!hasGenericName) return item;
+              final prevMatch = prevById[item.id];
+              final resolvedName =
+                  (prevMatch != null &&
+                      prevMatch.productName.trim().isNotEmpty &&
+                      prevMatch.productName.trim().toLowerCase() != 'item')
+                  ? prevMatch.productName
+                  : (item.productId != null
+                        ? (prodNameById[item.productId!] ?? item.productName)
+                        : item.productName);
+              return item.copyWith(productName: resolvedName);
+            }).toList(),
+          );
+        }();
         final returnedOrder = hasFullOrderFields
             ? OrderModel.fromMap(
                 returnedMap,
-                items: OrderModel.fromMap(returnedMap).items.isNotEmpty
-                    ? null
-                    : previousOrder?.items,
+                items: resolvedReturnedItems,
                 paymentMethod: previousOrder?.paymentMethod,
+                paymentStatus: previousOrder?.paymentStatus,
+                midtransOrderId: previousOrder?.midtransOrderId,
+                paymentReference: previousOrder?.paymentReference,
+                paidAt: previousOrder?.paidAt,
               )
             : (previousOrder?.copyWith(
                     status: OrderStatuses.normalize(
@@ -3026,6 +3170,7 @@ class SupabaseService {
         await _syncStore.upsertOrder(
           returnedOrder.copyWith(isSynced: 1),
           isSynced: 1,
+          preserveItemSyncFlags: true,
         );
 
         if (canonicalStatus == OrderStatuses.pending ||
@@ -3164,6 +3309,7 @@ class SupabaseService {
     String itemId,
     bool completed,
   ) async {
+    _bumpOrdersMutationEpoch();
     bool updatedLocally = false;
     final fallbackIdx = _localFallbackOrders.indexWhere((o) => o.id == orderId);
     if (fallbackIdx != -1) {
@@ -3175,10 +3321,8 @@ class SupabaseService {
           isCompleted: completed,
           isSynced: 0,
         );
-        _localFallbackOrders[fallbackIdx] = order.copyWith(items: updatedItems);
-        await _syncStore.upsertOrder(
-          _localFallbackOrders[fallbackIdx],
-          isSynced: order.isSynced,
+        _localFallbackOrders[fallbackIdx] = order.copyWith(
+          items: LocalSyncStore.sortOrderItems(updatedItems),
         );
         updatedLocally = true;
       }
@@ -3194,30 +3338,21 @@ class SupabaseService {
           isCompleted: completed,
           isSynced: 0,
         );
-        _demoOrders[oIdx] = order.copyWith(items: updatedItems);
-        await _syncStore.upsertOrder(
-          _demoOrders[oIdx],
-          isSynced: order.isSynced,
+        _demoOrders[oIdx] = order.copyWith(
+          items: LocalSyncStore.sortOrderItems(updatedItems),
         );
         updatedLocally = true;
       }
     }
 
-    final cachedOrder = _syncStore.getOrderById(orderId);
-    if (!updatedLocally && cachedOrder != null) {
-      final itemIdx = cachedOrder.items.indexWhere((i) => i.id == itemId);
-      if (itemIdx != -1) {
-        final updatedItems = List<OrderItemModel>.from(cachedOrder.items);
-        updatedItems[itemIdx] = updatedItems[itemIdx].copyWith(
-          isCompleted: completed,
-          isSynced: 0,
-        );
-        await _syncStore.upsertOrder(
-          cachedOrder.copyWith(items: updatedItems),
-          isSynced: cachedOrder.isSynced,
-        );
-        updatedLocally = true;
-      }
+    final storeUpdated = await _syncStore.updateOrderItemCompleted(
+      orderId,
+      itemId,
+      completed,
+      isSynced: 0,
+    );
+    if (storeUpdated) {
+      updatedLocally = true;
     }
     if (updatedLocally && !isConnected) {
       _ordersStreamController.add(_collectMergedLocalOrders());
@@ -3228,14 +3363,13 @@ class SupabaseService {
         await client
             .from('order_items')
             .update({'is_completed': completed})
-            .eq('id', itemId);
+            .eq('id', itemId)
+            .timeout(_syncTimeout);
         await _syncStore.markOrderItemSynced(orderId, itemId);
-        await fetchOrders();
         return true;
       } catch (e) {
         debugPrint('Error toggleOrderItemCompleted (queued offline): $e');
         if (updatedLocally) {
-          await fetchOrders();
           return true;
         }
       }
@@ -3246,17 +3380,19 @@ class SupabaseService {
 
   /// Marks all items in [orderId] as completed (used when kitchen finishes an order directly).
   Future<bool> markAllOrderItemsCompleted(String orderId) async {
+    _bumpOrdersMutationEpoch();
     bool updatedLocally = false;
     final fallbackIdx = _localFallbackOrders.indexWhere((o) => o.id == orderId);
     if (fallbackIdx != -1) {
       final order = _localFallbackOrders[fallbackIdx];
       final updated = order.copyWith(
-        items: order.items
-            .map((i) => i.copyWith(isCompleted: true, isSynced: 0))
-            .toList(),
+        items: LocalSyncStore.sortOrderItems(
+          order.items
+              .map((i) => i.copyWith(isCompleted: true, isSynced: 0))
+              .toList(),
+        ),
       );
       _localFallbackOrders[fallbackIdx] = updated;
-      await _syncStore.upsertOrder(updated, isSynced: order.isSynced);
       updatedLocally = true;
     }
 
@@ -3264,23 +3400,21 @@ class SupabaseService {
     if (oIdx != -1) {
       final order = _demoOrders[oIdx];
       final updated = order.copyWith(
-        items: order.items
-            .map((i) => i.copyWith(isCompleted: true, isSynced: 0))
-            .toList(),
+        items: LocalSyncStore.sortOrderItems(
+          order.items
+              .map((i) => i.copyWith(isCompleted: true, isSynced: 0))
+              .toList(),
+        ),
       );
       _demoOrders[oIdx] = updated;
-      await _syncStore.upsertOrder(updated, isSynced: order.isSynced);
       updatedLocally = true;
     }
 
-    final cachedOrder = _syncStore.getOrderById(orderId);
-    if (!updatedLocally && cachedOrder != null) {
-      final updated = cachedOrder.copyWith(
-        items: cachedOrder.items
-            .map((i) => i.copyWith(isCompleted: true, isSynced: 0))
-            .toList(),
-      );
-      await _syncStore.upsertOrder(updated, isSynced: cachedOrder.isSynced);
+    final storeUpdated = await _syncStore.markAllOrderItemsCompletedLocal(
+      orderId,
+      isSynced: 0,
+    );
+    if (storeUpdated) {
       updatedLocally = true;
     }
     if (updatedLocally && !isConnected) {
@@ -3293,7 +3427,8 @@ class SupabaseService {
           await client
               .from('order_items')
               .update({'is_completed': true})
-              .eq('order_id', orderId);
+              .eq('order_id', orderId)
+              .timeout(_syncTimeout);
           final targetOrder = _syncStore.getOrderById(orderId);
           if (targetOrder != null) {
             for (final item in targetOrder.items) {

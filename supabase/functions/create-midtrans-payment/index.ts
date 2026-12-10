@@ -280,9 +280,10 @@ async function markPaidAndEmail(
   const currentStatus = String(orderRow?.status || "").trim().toLowerCase();
   if (
     currentStatus === "menunggu_validasi" ||
-    currentStatus === "waiting_validation"
+    currentStatus === "waiting_validation" ||
+    currentStatus === "pending"
   ) {
-    await updateOrderStatusSafe(supabase, orderId, "pending", nowIso);
+    await updateOrderStatusSafe(supabase, orderId, "diproses", nowIso);
   }
 
   // Never send a broken Rp 0 / empty receipt email if the order row does not exist in DB

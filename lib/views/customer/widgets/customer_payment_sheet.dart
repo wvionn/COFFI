@@ -1918,50 +1918,7 @@ class _CustomerPaymentSheetState extends State<CustomerPaymentSheet>
                   ),
                 ),
               )
-            else if (_activeCharge != null && _chargeError == null) ...[
-              if (!isSettled && _activeOrder != null) ...[
-                SizedBox(
-                  width: double.infinity,
-                  height: 46,
-                  child: ElevatedButton.icon(
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: AppColors.figmaCoffee,
-                      foregroundColor: Colors.white,
-                      elevation: 0,
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(14),
-                      ),
-                    ),
-                    onPressed: _isCheckingStatus
-                        ? null
-                        : () => _pollPaymentAndOrderStatus(
-                            _activeOrder!,
-                            _activeCharge!,
-                            isManual: true,
-                          ),
-                    icon: _isCheckingStatus
-                        ? const SizedBox(
-                            width: 16,
-                            height: 16,
-                            child: CircularProgressIndicator(
-                              strokeWidth: 2,
-                              color: Colors.white,
-                            ),
-                          )
-                        : const Icon(Icons.sync_rounded, size: 18),
-                    label: Text(
-                      _isCheckingStatus
-                          ? 'Mengecek Status Pembayaran...'
-                          : 'Saya Sudah Bayar • Cek Status',
-                      style: GoogleFonts.plusJakartaSans(
-                        fontSize: 13.5,
-                        fontWeight: FontWeight.w800,
-                      ),
-                    ),
-                  ),
-                ),
-                const SizedBox(height: 8),
-              ],
+            else if (_activeCharge != null && _chargeError == null)
               AnimatedContainer(
                 duration: const Duration(milliseconds: 220),
                 width: double.infinity,
@@ -2042,7 +1999,6 @@ class _CustomerPaymentSheetState extends State<CustomerPaymentSheet>
                   ],
                 ),
               ),
-            ],
             if (_chargeError != null)
               SizedBox(
                 width: double.infinity,

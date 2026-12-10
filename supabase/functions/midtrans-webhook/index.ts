@@ -159,20 +159,21 @@ Deno.serve(async (req: Request) => {
           .eq("order_id", orderId);
       }
 
-      // Auto-transition menunggu_validasi -> pending so paid orders enter Kitchen KDS immediately
+      // Auto-transition menunggu_validasi -> diproses so paid orders enter Kitchen PROSES tab immediately
       const currentStatus = String(orderRow?.status || "").trim().toLowerCase();
       if (
         currentStatus === "menunggu_validasi" ||
-        currentStatus === "waiting_validation"
+        currentStatus === "waiting_validation" ||
+        currentStatus === "pending"
       ) {
         const { error: statusErr } = await supabase
           .from("orders")
-          .update({ status: "pending", updated_at: nowIso })
+          .update({ status: "diproses", updated_at: nowIso })
           .eq("id", orderId);
         if (statusErr) {
           await supabase
             .from("orders")
-            .update({ status: "pending" })
+            .update({ status: "diproses" })
             .eq("id", orderId);
         }
       }

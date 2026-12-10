@@ -57,13 +57,21 @@ class _DapurSoldOutScreenState extends State<DapurSoldOutScreen> {
   @override
   Widget build(BuildContext context) {
     final menu = context.watch<MenuProvider>();
-    final filtered = _query.isEmpty
-        ? menu.products
-        : menu.products
-              .where(
-                (p) => p.name.toLowerCase().contains(_query.toLowerCase()),
-              )
-              .toList();
+    final filtered =
+        (_query.isEmpty
+                ? List<ProductModel>.from(menu.products)
+                : menu.products
+                      .where(
+                        (p) =>
+                            p.name.toLowerCase().contains(_query.toLowerCase()),
+                      )
+                      .toList())
+          ..sort((a, b) {
+            final nameCmp = a.name.toLowerCase().compareTo(
+              b.name.toLowerCase(),
+            );
+            return nameCmp != 0 ? nameCmp : a.id.compareTo(b.id);
+          });
 
     return Scaffold(
       backgroundColor: AppColors.oatMilkFoam,
@@ -203,6 +211,7 @@ class _DapurSoldOutScreenState extends State<DapurSoldOutScreen> {
                             ],
                           )
                         : ListView.separated(
+                            key: const PageStorageKey('dapur_mode_86_list'),
                             physics: const AlwaysScrollableScrollPhysics(),
                             padding: const EdgeInsets.all(16),
                             itemCount: filtered.length,
@@ -231,6 +240,7 @@ class _DapurSoldOutScreenState extends State<DapurSoldOutScreen> {
                                         : const Color(0xFF991B1B));
 
                               return Container(
+                                key: ValueKey(product.id),
                                 padding: const EdgeInsets.symmetric(
                                   horizontal: 16,
                                   vertical: 12,
