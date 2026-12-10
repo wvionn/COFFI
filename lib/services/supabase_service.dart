@@ -259,6 +259,8 @@ class SupabaseService {
   bool _isPullingOrders = false;
   int _ordersMutationEpoch = 0;
   Future<List<OrderModel>>? _inFlightOrdersFetch;
+  String _localDailyQueueDateCode = '';
+  int _localDailyQueueLastSeq = 0;
 
   void _bumpOrdersMutationEpoch() {
     _ordersMutationEpoch++;
@@ -1917,12 +1919,11 @@ class SupabaseService {
             (err is PostgrestException && err.code == '23505') &&
             (msg.contains('invoice_number') || msg.contains('order_number'));
         if (isDuplicateInvoice && attempt < 5) {
-          final now = DateTime.now();
-          final dateCode =
-              '${now.year}${now.month.toString().padLeft(2, '0')}${now.day.toString().padLeft(2, '0')}';
-          final nextQueue = (order.queueNumber ?? 1) + attempt + 1;
-          final nextInvoice =
-              'INV/$dateCode/${nextQueue.toString().padLeft(4, '0')}';
+          final reallocated = await _allocateDailyQueueAndInvoice(
+            DateTime.now(),
+          );
+          final nextQueue = reallocated.queueNumber;
+          final nextInvoice = reallocated.invoiceNumber;
           debugPrint(
             'Notice: $logTag duplicate invoice_number detected, retrying with $nextInvoice (queue #$nextQueue)',
           );
@@ -1936,10 +1937,15 @@ class SupabaseService {
           if (working.containsKey('queue_number')) {
             working['queue_number'] = nextQueue;
           }
-          await _syncStore.upsertOrder(
-            order.copyWith(invoiceNumber: nextInvoice, queueNumber: nextQueue),
-            isSynced: 0,
+          final updatedOrder = order.copyWith(
+            invoiceNumber: nextInvoice,
+            queueNumber: nextQueue,
           );
+          final fbIdx = _localFallbackOrders.indexWhere((o) => o.id == order.id);
+          if (fbIdx != -1) {
+            _localFallbackOrders[fbIdx] = updatedOrder;
+          }
+          await _syncStore.upsertOrder(updatedOrder, isSynced: 0);
           continue;
         }
 
@@ -2548,8 +2554,41 @@ class SupabaseService {
   /// that automatically resets back to #01 every day (WIB / Asia/Jakarta).
   Future<({int queueNumber, String invoiceNumber})>
   _allocateDailyQueueAndInvoice(DateTime now) async {
+    final wibNow = now.toUtc().add(const Duration(hours: 7));
     final localDateCode =
-        '${now.year}${now.month.toString().padLeft(2, '0')}${now.day.toString().padLeft(2, '0')}';
+        '${wibNow.year}${wibNow.month.toString().padLeft(2, '0')}${wibNow.day.toString().padLeft(2, '0')}';
+    final wibYmd =
+        '${wibNow.year}-${wibNow.month.toString().padLeft(2, '0')}-${wibNow.day.toString().padLeft(2, '0')}';
+
+    if (_localDailyQueueDateCode != localDateCode) {
+      _localDailyQueueDateCode = localDateCode;
+      _localDailyQueueLastSeq = 0;
+    }
+
+    int parseSeqFromInvoice(String invoice, String prefix) {
+      if (!invoice.startsWith(prefix)) return 0;
+      final tail = int.tryParse(invoice.substring(prefix.length));
+      if (tail != null && tail > 0 && tail < 5000) return tail;
+      return 0;
+    }
+
+    ({int queueNumber, String invoiceNumber}) finalizeAllocation(
+      int candidateQueue,
+      String dateCode,
+    ) {
+      if (_localDailyQueueDateCode != dateCode) {
+        _localDailyQueueDateCode = dateCode;
+        _localDailyQueueLastSeq = 0;
+      }
+      final safeQueue = candidateQueue > _localDailyQueueLastSeq
+          ? candidateQueue
+          : _localDailyQueueLastSeq + 1;
+      _localDailyQueueLastSeq = safeQueue;
+      return (
+        queueNumber: safeQueue,
+        invoiceNumber: 'INV/$dateCode/${safeQueue.toString().padLeft(4, '0')}',
+      );
+    }
 
     if (isConnected) {
       // 1. Prefer atomic PostgreSQL SECURITY DEFINER RPC (resets daily at 00:00 WIB)
@@ -2563,12 +2602,11 @@ class SupabaseService {
         final q = (row?['queue_number'] as num?)?.toInt();
         final dc = row?['date_code']?.toString() ?? localDateCode;
         if (q != null && q > 0) {
-          return (
-            queueNumber: q,
-            invoiceNumber: 'INV/$dc/${q.toString().padLeft(4, '0')}',
-          );
+          return finalizeAllocation(q, dc);
         }
-      } catch (_) {}
+      } catch (rpcErr) {
+        debugPrint('Notice: next_daily_queue_number RPC skipped: $rpcErr');
+      }
 
       // 2. Fallback via Edge Function (service role counts all orders created today in WIB)
       try {
@@ -2581,56 +2619,80 @@ class SupabaseService {
         if (fnRes.status < 400 && fnRes.data is Map) {
           final data = Map<String, dynamic>.from(fnRes.data as Map);
           final q = (data['queue_number'] as num?)?.toInt();
-          final inv = data['invoice_number']?.toString();
+          final dc = data['date_code']?.toString() ?? localDateCode;
           if (q != null && q > 0) {
-            return (
-              queueNumber: q,
-              invoiceNumber:
-                  (inv != null && inv.isNotEmpty)
-                  ? inv
-                  : 'INV/$localDateCode/${q.toString().padLeft(4, '0')}',
-            );
+            return finalizeAllocation(q, dc);
           }
         }
       } catch (e) {
         debugPrint('Notice: next_daily_queue Edge Function fallback skipped: $e');
       }
+
+      // 3. Direct Supabase orders table fallback for today (WIB)
+      try {
+        final todayPrefix = 'INV/$localDateCode/';
+        final startOfDayWib = '${wibYmd}T00:00:00+07:00';
+        final rows = await client
+            .from('orders')
+            .select('invoice_number, queue_number')
+            .gte('created_at', startOfDayWib)
+            .timeout(const Duration(seconds: 5));
+        int maxRemoteToday = 0;
+        for (final raw in (rows as List)) {
+          final map = Map<String, dynamic>.from(raw as Map);
+          final q = (map['queue_number'] as num?)?.toInt() ?? 0;
+          if (q > maxRemoteToday && q < 5000) maxRemoteToday = q;
+          final inv = map['invoice_number']?.toString() ?? '';
+          final invSeq = parseSeqFromInvoice(inv, todayPrefix);
+          if (invSeq > maxRemoteToday) maxRemoteToday = invSeq;
+        }
+        final localMax = _computeLocalMaxSeqToday(localDateCode);
+        final highest = maxRemoteToday > localMax ? maxRemoteToday : localMax;
+        return finalizeAllocation(highest + 1, localDateCode);
+      } catch (directErr) {
+        debugPrint('Notice: direct daily queue query skipped: $directErr');
+      }
     }
 
-    // 3. Offline / local daily counter fallback (counts ONLY today's orders, resets daily to 1)
+    // 4. Offline / local daily counter fallback (counts ONLY today's orders, resets daily to 1)
+    final localMax = _computeLocalMaxSeqToday(localDateCode);
+    return finalizeAllocation(localMax + 1, localDateCode);
+  }
+
+  int _computeLocalMaxSeqToday(String wibDateCode) {
     int maxSeqToday = 0;
-    int todayCount = 0;
-    final todayPrefix = 'INV/$localDateCode/';
+    final todayPrefix = 'INV/$wibDateCode/';
     final seenIds = <String>{};
     for (final existing in [
       ..._syncStore.getCachedOrders(),
       ..._localFallbackOrders,
     ]) {
       if (!seenIds.add(existing.id)) continue;
-      final createdLocal = existing.createdAt.toLocal();
+      final createdWib = existing.createdAt.toUtc().add(
+        const Duration(hours: 7),
+      );
+      final createdDateCode =
+          '${createdWib.year}${createdWib.month.toString().padLeft(2, '0')}${createdWib.day.toString().padLeft(2, '0')}';
       final isToday =
-          createdLocal.year == now.year &&
-          createdLocal.month == now.month &&
-          createdLocal.day == now.day;
-      if (isToday || existing.invoiceNumber.startsWith(todayPrefix)) {
-        todayCount++;
-        if (existing.queueNumber != null && existing.queueNumber! > maxSeqToday) {
-          maxSeqToday = existing.queueNumber!;
-        } else if (existing.invoiceNumber.startsWith(todayPrefix)) {
-          final tail = int.tryParse(
-            existing.invoiceNumber.substring(todayPrefix.length),
-          );
-          if (tail != null && tail < 5000 && tail > maxSeqToday) {
-            maxSeqToday = tail;
-          }
+          createdDateCode == wibDateCode ||
+          existing.invoiceNumber.startsWith(todayPrefix);
+      if (!isToday) continue;
+
+      if (existing.queueNumber != null &&
+          existing.queueNumber! > maxSeqToday &&
+          existing.queueNumber! < 5000) {
+        maxSeqToday = existing.queueNumber!;
+      }
+      if (existing.invoiceNumber.startsWith(todayPrefix)) {
+        final tail = int.tryParse(
+          existing.invoiceNumber.substring(todayPrefix.length),
+        );
+        if (tail != null && tail < 5000 && tail > maxSeqToday) {
+          maxSeqToday = tail;
         }
       }
     }
-    final nextSeq = (maxSeqToday > todayCount ? maxSeqToday : todayCount) + 1;
-    return (
-      queueNumber: nextSeq,
-      invoiceNumber: 'INV/$localDateCode/${nextSeq.toString().padLeft(4, '0')}',
-    );
+    return maxSeqToday;
   }
 
   Future<OrderModel?> createOrder({

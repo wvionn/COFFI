@@ -730,7 +730,7 @@ class _KasirOrdersTrackingScreenState extends State<KasirOrdersTrackingScreen> {
 
     List<OrderModel> displayedOrders;
     if (_selectedFilter == 'Bayar Tunai') {
-      displayedOrders = cashPendingOrders;
+      displayedOrders = List<OrderModel>.from(cashPendingOrders);
     } else if (_selectedFilter == 'Sedang Diracik') {
       displayedOrders = allOrders
           .where((o) => o.isProcessing || o.isPending)
@@ -740,8 +740,18 @@ class _KasirOrdersTrackingScreenState extends State<KasirOrdersTrackingScreen> {
           .where((o) => o.isReady || o.isDelivering)
           .toList();
     } else {
-      displayedOrders = allOrders;
+      displayedOrders = List<OrderModel>.from(allOrders);
     }
+
+    // Sort queue strictly FIFO ascending (#01, #02, #03...) so Kasir queue matches Dapur order
+    displayedOrders.sort((a, b) {
+      final timeCmp = a.createdAt.compareTo(b.createdAt);
+      if (timeCmp != 0) return timeCmp;
+      final qA = a.queueNumber ?? 0;
+      final qB = b.queueNumber ?? 0;
+      if (qA != qB) return qA.compareTo(qB);
+      return a.id.compareTo(b.id);
+    });
 
     return Scaffold(
       backgroundColor: AppColors.softSand,

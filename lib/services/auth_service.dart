@@ -331,14 +331,46 @@ class AuthService {
           password: password,
         );
         if (res.user != null) {
-          final profileData = await sb.client
-              .from('profiles')
-              .select()
-              .eq('id', res.user!.id)
-              .maybeSingle();
+          final metaAvatar = res.user!.userMetadata?['avatar_url']?.toString();
+          // Self-heal legacy accounts where a base64 avatar was written into
+          // auth.user_metadata (which bloats the JWT Authorization header).
+          if (metaAvatar != null &&
+              (metaAvatar.startsWith('data:image/') || metaAvatar.length > 512)) {
+            await _saveLocalAvatar(
+              ProfileModel(
+                id: res.user!.id,
+                fullName:
+                    res.user!.userMetadata?['full_name']?.toString() ??
+                    cleanEmail.split('@').first,
+                role: 'user',
+                email: cleanEmail,
+              ),
+              metaAvatar,
+            );
+            try {
+              await sb.client.auth.updateUser(
+                UserAttributes(data: {'avatar_url': null}),
+              );
+              await sb.client.auth.refreshSession();
+            } catch (healErr) {
+              debugPrint('Notice: auto-heal bloated JWT skipped: $healErr');
+            }
+          }
+
+          Map<String, dynamic>? profileData;
+          try {
+            profileData = await sb.client
+                .from('profiles')
+                .select()
+                .eq('id', res.user!.id)
+                .maybeSingle();
+          } catch (profileFetchErr) {
+            debugPrint(
+              'Notice: fetch profile during login failed (using auth user fallback): $profileFetchErr',
+            );
+          }
 
           final inferredRole = _inferStaffRoleFromEmail(cleanEmail);
-          final metaAvatar = res.user!.userMetadata?['avatar_url']?.toString();
           if (profileData != null) {
             final profile = ProfileModel.fromMap(profileData);
             var effectiveProfile =
@@ -522,21 +554,28 @@ class AuthService {
 
     final sb = SupabaseService.instance;
     if (sb.isConnected) {
-      // Persist avatar & name in Supabase Auth user_metadata so it survives across devices/browsers
-      // even if public.profiles does not yet have an avatar_url column.
+      // Only store lightweight fields in auth.user_metadata; NEVER put base64
+      // image strings into JWT metadata (bloats Authorization header and causes
+      // HTTP/CORS 'Failed to fetch' on Supabase REST calls).
       if (sb.client.auth.currentUser != null) {
+        final safeMetaAvatar =
+            (updated.avatarUrl != null &&
+                !updated.avatarUrl!.startsWith('data:image/') &&
+                updated.avatarUrl!.length <= 512)
+            ? updated.avatarUrl
+            : null;
         try {
           await sb.client.auth.updateUser(
             UserAttributes(
               data: {
                 'full_name': updated.fullName,
                 'phone': updated.phone,
-                'avatar_url': updated.avatarUrl ?? '',
+                'avatar_url': safeMetaAvatar,
               },
             ),
           );
         } catch (e) {
-          debugPrint('Notice: update auth metadata avatar failed: $e');
+          debugPrint('Notice: update auth metadata failed: $e');
         }
       }
 

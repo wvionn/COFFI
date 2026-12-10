@@ -38,6 +38,9 @@ class _CustomerProductCustomizationSheetState
   // Sugar Level: 'NORMAL', 'LESS', 'NO SUGAR'
   String _selectedSugar = 'NORMAL';
 
+  // Spice Level for spicy food items (e.g. Nasi Goreng)
+  String _selectedSpice = 'Sedang';
+
   // Add-ons
   bool _extraShot = false;
   bool _oatMilk = false;
@@ -68,12 +71,27 @@ class _CustomerProductCustomizationSheetState
       'dessert',
       'croissant',
       'fries',
+      'kentang',
       'nasi',
       'mie',
+      'bakmi',
+      'kwetiau',
+      'bihun',
+      'ayam',
+      'sambal',
+      'geprek',
+      'rice',
+      'pasta',
+      'spaghetti',
       'roti',
       'cake',
       'toast',
       'waffle',
+      'donut',
+      'sandwich',
+      'burger',
+      'beans',
+      'biji',
     ];
     if (catName != null && foodKeywords.any((k) => catName.contains(k))) {
       return false;
@@ -82,6 +100,25 @@ class _CustomerProductCustomizationSheetState
       return false;
     }
     return true;
+  }
+
+  bool _isSpicyFoodProduct() {
+    final prodName = widget.product.name.toLowerCase();
+    const spicyKeywords = [
+      'nasi goreng',
+      'nasi',
+      'mie',
+      'bakmi',
+      'kwetiau',
+      'bihun',
+      'ayam',
+      'sambal',
+      'geprek',
+      'rice',
+      'pasta',
+      'spaghetti',
+    ];
+    return spicyKeywords.any((k) => prodName.contains(k));
   }
 
   double get _calculatedUnitPrice {
@@ -93,7 +130,15 @@ class _CustomerProductCustomizationSheetState
 
   String _buildFormattedNotes({required bool isBeverage}) {
     if (!isBeverage) {
-      return _foodNoteController.text.trim();
+      final List<String> foodParts = [];
+      if (_isSpicyFoodProduct()) {
+        foodParts.add(_selectedSpice);
+      }
+      final customNote = _foodNoteController.text.trim();
+      if (customNote.isNotEmpty) {
+        foodParts.add(customNote);
+      }
+      return foodParts.join(', ');
     }
     final List<String> notes = [];
     notes.add(_selectedTemperature);
@@ -367,6 +412,44 @@ class _CustomerProductCustomizationSheetState
                                 setState(() => _oatMilk = !_oatMilk),
                           ),
                         ] else ...[
+                          if (_isSpicyFoodProduct()) ...[
+                            _buildSectionHeader('TINGKAT KEPEDASAN'),
+                            const SizedBox(height: 10),
+                            Row(
+                              children: [
+                                Expanded(
+                                  child: _buildTextPill(
+                                    label: 'TIDAK PEDAS',
+                                    isSelected: _selectedSpice == 'Tidak Pedas',
+                                    onTap: () => setState(
+                                      () => _selectedSpice = 'Tidak Pedas',
+                                    ),
+                                  ),
+                                ),
+                                const SizedBox(width: 8),
+                                Expanded(
+                                  child: _buildTextPill(
+                                    label: 'SEDANG',
+                                    isSelected: _selectedSpice == 'Sedang',
+                                    onTap: () => setState(
+                                      () => _selectedSpice = 'Sedang',
+                                    ),
+                                  ),
+                                ),
+                                const SizedBox(width: 8),
+                                Expanded(
+                                  child: _buildTextPill(
+                                    label: 'PEDAS',
+                                    isSelected: _selectedSpice == 'Pedas',
+                                    onTap: () => setState(
+                                      () => _selectedSpice = 'Pedas',
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 18),
+                          ],
                           _buildSectionHeader('CATATAN PENYAJIAN (OPSIONAL)'),
                           const SizedBox(height: 10),
                           TextField(
