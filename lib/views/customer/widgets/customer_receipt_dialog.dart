@@ -2,16 +2,17 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:intl/intl.dart';
+import 'package:printing/printing.dart';
 import '../../../core/constants/app_colors.dart';
+import '../../../core/constants/order_status.dart';
 import '../../../core/utils/currency_formatter.dart';
 import '../../../models/order_model.dart';
 import '../../../services/customer_receipt_pdf_service.dart';
 import '../../../services/midtrans_payment_service.dart';
 import '../../../services/store_settings_service.dart';
 
-/// Complete digital receipt & invoice dialog shown immediately after customer
-/// payment or when reopened from Status & Riwayat Pesanan.
-/// Supports real PDF/Print (Chrome Web, Android, Windows) & Resend Email Invoice.
+/// Digital E-Receipt & invoice dialog exclusive to Customer (`Pelanggan`)
+/// after `payment_status == 'paid'`. Supports Simpan PDF, Resend Email, & Copy.
 class CustomerReceiptDialog extends StatefulWidget {
   final OrderModel order;
   final bool isPaid;
@@ -30,6 +31,10 @@ class CustomerReceiptDialog extends StatefulWidget {
     this.initialEmailMessage,
   });
 
+  static bool _canOpenReceipt(OrderModel order, bool isPaid) {
+    return isPaid && order.isPaymentPaid && !order.isCancelled;
+  }
+
   static Future<void> show(
     BuildContext context, {
     required OrderModel order,
@@ -39,6 +44,17 @@ class CustomerReceiptDialog extends StatefulWidget {
     bool initialEmailSent = false,
     String? initialEmailMessage,
   }) {
+    if (!_canOpenReceipt(order, isPaid)) {
+      ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+        const SnackBar(
+          content: Text(
+            'E-Receipt hanya dapat dibuka setelah pembayaran berstatus LUNAS.',
+          ),
+          backgroundColor: AppColors.amberOrange,
+        ),
+      );
+      return Future<void>.value();
+    }
     return showDialog<void>(
       context: context,
       barrierDismissible: true,
@@ -58,7 +74,7 @@ class CustomerReceiptDialog extends StatefulWidget {
 }
 
 class _CustomerReceiptDialogState extends State<CustomerReceiptDialog> {
-  bool _isPrinting = false;
+  bool _isSavingPdf = false;
   bool _isSendingEmail = false;
   late bool _emailSent;
   String? _emailStatusMessage;
@@ -89,33 +105,61 @@ class _CustomerReceiptDialogState extends State<CustomerReceiptDialog> {
     }
   }
 
-  Future<void> _handlePrintPdf() async {
-    if (_isPrinting) return;
-    setState(() => _isPrinting = true);
+  String _progressLabel(OrderModel order) {
+    final normalized = OrderStatuses.normalize(order.status);
+    switch (normalized) {
+      case OrderStatuses.ready:
+        return order.isDelivery ? 'Siap Diantar' : 'Siap Diambil';
+      case OrderStatuses.delivering:
+        return 'Sedang Diantar';
+      case OrderStatuses.completed:
+        return 'Selesai';
+      case OrderStatuses.waitingValidation:
+      case OrderStatuses.pending:
+      case OrderStatuses.processing:
+        return 'Diproses';
+      default:
+        final raw = order.status.trim();
+        return raw.isNotEmpty ? raw : 'Diproses';
+    }
+  }
+
+  Future<void> _handleSavePdf() async {
+    if (_isSavingPdf) return;
+    setState(() => _isSavingPdf = true);
     try {
-      await CustomerReceiptPdfService.printOrSaveReceipt(
+      final bytes = await CustomerReceiptPdfService.generateReceiptPdf(
         order: widget.order,
-        isPaid: widget.isPaid,
+        isPaid: true,
         customerEmail: _targetEmail.isNotEmpty ? _targetEmail : null,
         referenceNumber: widget.referenceNumber,
+      );
+      final safeName = widget.order.invoiceNumber.replaceAll(
+        RegExp(r'[^A-Za-z0-9_-]'),
+        '_',
+      );
+      await Printing.sharePdf(
+        bytes: bytes,
+        filename: 'EReceipt_$safeName.pdf',
+        subject: 'E-Receipt ${widget.order.invoiceNumber}',
       );
     } catch (e) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text('Gagal membuka dialog cetak struk: $e'),
+          content: Text('Gagal menyimpan PDF E-Receipt: $e'),
           backgroundColor: AppColors.berryRed,
         ),
       );
     } finally {
-      if (mounted) setState(() => _isPrinting = false);
+      if (mounted) setState(() => _isSavingPdf = false);
     }
   }
 
   Future<void> _handleCopyText() async {
     final text = CustomerReceiptPdfService.buildPlainTextReceipt(
       order: widget.order,
-      isPaid: widget.isPaid,
+      isPaid: true,
       customerEmail: _targetEmail.isNotEmpty ? _targetEmail : null,
       referenceNumber: widget.referenceNumber,
     );
@@ -147,7 +191,7 @@ class _CustomerReceiptDialogState extends State<CustomerReceiptDialog> {
     final result = await MidtransPaymentService.instance.sendInvoiceEmail(
       order: widget.order,
       toEmail: emailToUse,
-      paymentStatus: widget.isPaid ? 'paid' : 'pending',
+      paymentStatus: 'paid',
     );
 
     if (!mounted) return;
@@ -221,7 +265,78 @@ class _CustomerReceiptDialogState extends State<CustomerReceiptDialog> {
 
   @override
   Widget build(BuildContext context) {
+    if (!CustomerReceiptDialog._canOpenReceipt(widget.order, widget.isPaid)) {
+      return Dialog(
+        backgroundColor: Colors.white,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
+        child: Padding(
+          padding: const EdgeInsets.all(22),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Container(
+                width: 52,
+                height: 52,
+                decoration: const BoxDecoration(
+                  color: Color(0xFFFEF3C7),
+                  shape: BoxShape.circle,
+                ),
+                child: const Icon(
+                  Icons.lock_outline_rounded,
+                  color: Color(0xFF92400E),
+                  size: 26,
+                ),
+              ),
+              const SizedBox(height: 12),
+              Text(
+                'E-Receipt Belum Tersedia',
+                textAlign: TextAlign.center,
+                style: GoogleFonts.plusJakartaSans(
+                  fontSize: 16,
+                  fontWeight: FontWeight.w800,
+                  color: AppColors.espressoDark,
+                ),
+              ),
+              const SizedBox(height: 6),
+              Text(
+                'E-Receipt hanya dapat dibuka setelah pembayaran berstatus LUNAS.',
+                textAlign: TextAlign.center,
+                style: GoogleFonts.plusJakartaSans(
+                  fontSize: 12.5,
+                  height: 1.45,
+                  color: AppColors.textSecondary,
+                ),
+              ),
+              const SizedBox(height: 16),
+              SizedBox(
+                width: double.infinity,
+                height: 46,
+                child: ElevatedButton(
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: AppColors.figmaCoffee,
+                    foregroundColor: Colors.white,
+                    elevation: 0,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(14),
+                    ),
+                  ),
+                  onPressed: () => Navigator.pop(context),
+                  child: Text(
+                    'Tutup',
+                    style: GoogleFonts.plusJakartaSans(
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
     final outletName = StoreSettingsService.instance.outletName;
+    final headerStatusText = 'Lunas • ${_progressLabel(widget.order)}';
     String dateStr;
     try {
       dateStr = DateFormat('dd MMM yyyy, HH:mm', 'id_ID')
@@ -264,46 +379,43 @@ class _CustomerReceiptDialogState extends State<CustomerReceiptDialog> {
                     Row(
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
-                        Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 10,
-                            vertical: 4,
-                          ),
-                          decoration: BoxDecoration(
-                            color: widget.isPaid
-                                ? const Color(0xFFDCFCE7)
-                                : const Color(0xFFFEF3C7),
-                            borderRadius: BorderRadius.circular(999),
-                          ),
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Icon(
-                                widget.isPaid
-                                    ? Icons.verified_rounded
-                                    : Icons.schedule_rounded,
-                                size: 14,
-                                color: widget.isPaid
-                                    ? const Color(0xFF166534)
-                                    : const Color(0xFF92400E),
-                              ),
-                              const SizedBox(width: 5),
-                              Text(
-                                widget.isPaid
-                                    ? 'PEMBAYARAN LUNAS'
-                                    : 'MENUNGGU BAYAR DI KASIR',
-                                style: GoogleFonts.plusJakartaSans(
-                                  fontSize: 10.5,
-                                  fontWeight: FontWeight.w800,
-                                  color: widget.isPaid
-                                      ? const Color(0xFF166534)
-                                      : const Color(0xFF92400E),
+                        Flexible(
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 10,
+                              vertical: 4,
+                            ),
+                            decoration: BoxDecoration(
+                              color: const Color(0xFFDCFCE7),
+                              borderRadius: BorderRadius.circular(999),
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                const Icon(
+                                  Icons.verified_rounded,
+                                  size: 14,
+                                  color: Color(0xFF166534),
                                 ),
-                              ),
-                            ],
+                                const SizedBox(width: 5),
+                                Flexible(
+                                  child: Text(
+                                    headerStatusText,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: GoogleFonts.plusJakartaSans(
+                                      fontSize: 11,
+                                      fontWeight: FontWeight.w800,
+                                      color: const Color(0xFF166534),
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
                           ),
                         ),
                         IconButton(
+                          tooltip: 'Tutup E-Receipt',
                           visualDensity: VisualDensity.compact,
                           onPressed: () => Navigator.pop(context),
                           icon: const Icon(
@@ -325,7 +437,7 @@ class _CustomerReceiptDialogState extends State<CustomerReceiptDialog> {
                     ),
                     const SizedBox(height: 2),
                     Text(
-                      'STRUK & INVOICE DIGITAL',
+                      'E-RECEIPT & INVOICE DIGITAL',
                       style: GoogleFonts.plusJakartaSans(
                         fontSize: 11,
                         fontWeight: FontWeight.w600,
@@ -411,10 +523,10 @@ class _CustomerReceiptDialogState extends State<CustomerReceiptDialog> {
                               child: Text(
                                 _emailStatusMessage ??
                                     (_emailSent
-                                        ? 'Invoice telah dikirim ke $_targetEmail'
+                                        ? 'Invoice LUNAS telah dikirim ke $_targetEmail'
                                         : (_targetEmail.isNotEmpty
-                                            ? 'Invoice siap dikirim ke $_targetEmail'
-                                            : 'Tambahkan email untuk kirim invoice')),
+                                            ? 'Invoice LUNAS siap dikirim ulang ke $_targetEmail'
+                                            : 'Tambahkan email untuk kirim ulang invoice LUNAS')),
                                 style: GoogleFonts.plusJakartaSans(
                                   fontSize: 11.5,
                                   fontWeight: FontWeight.w700,
@@ -475,7 +587,7 @@ class _CustomerReceiptDialogState extends State<CustomerReceiptDialog> {
                           fontSize: 11,
                           fontWeight: FontWeight.w800,
                           letterSpacing: 0.8,
-                          color: const Color(0xFFA18A7B),
+                          color: AppColors.textMuted,
                         ),
                       ),
                       const SizedBox(height: 8),
@@ -507,7 +619,7 @@ class _CustomerReceiptDialogState extends State<CustomerReceiptDialog> {
                                       '@ ${CurrencyFormatter.formatRupiah(item.unitPrice)}',
                                       style: GoogleFonts.plusJakartaSans(
                                         fontSize: 11,
-                                        color: const Color(0xFF9E8E82),
+                                        color: AppColors.textMuted,
                                       ),
                                     ),
                                     if (item.notes != null &&
@@ -519,7 +631,7 @@ class _CustomerReceiptDialogState extends State<CustomerReceiptDialog> {
                                           style: GoogleFonts.plusJakartaSans(
                                             fontSize: 11,
                                             fontStyle: FontStyle.italic,
-                                            color: const Color(0xFF8C7769),
+                                            color: AppColors.textSecondary,
                                           ),
                                         ),
                                       ),
@@ -623,7 +735,7 @@ class _CustomerReceiptDialogState extends State<CustomerReceiptDialog> {
                   children: [
                     SizedBox(
                       width: double.infinity,
-                      height: 46,
+                      height: 48,
                       child: ElevatedButton.icon(
                         style: ElevatedButton.styleFrom(
                           backgroundColor: AppColors.figmaCoffee,
@@ -633,8 +745,8 @@ class _CustomerReceiptDialogState extends State<CustomerReceiptDialog> {
                             borderRadius: BorderRadius.circular(14),
                           ),
                         ),
-                        onPressed: _isPrinting ? null : _handlePrintPdf,
-                        icon: _isPrinting
+                        onPressed: _isSavingPdf ? null : _handleSavePdf,
+                        icon: _isSavingPdf
                             ? const SizedBox(
                                 width: 18,
                                 height: 18,
@@ -643,11 +755,12 @@ class _CustomerReceiptDialogState extends State<CustomerReceiptDialog> {
                                   color: Colors.white,
                                 ),
                               )
-                            : const Icon(Icons.print_rounded, size: 19),
+                            : const Icon(
+                                Icons.picture_as_pdf_rounded,
+                                size: 19,
+                              ),
                         label: Text(
-                          _isPrinting
-                              ? 'Menyiapkan PDF Struk...'
-                              : 'Cetak Struk / Simpan PDF',
+                          _isSavingPdf ? 'Menyimpan PDF...' : 'Simpan PDF',
                           style: GoogleFonts.plusJakartaSans(
                             fontSize: 13.5,
                             fontWeight: FontWeight.w800,
@@ -659,37 +772,39 @@ class _CustomerReceiptDialogState extends State<CustomerReceiptDialog> {
                     Row(
                       children: [
                         Expanded(
-                          child: OutlinedButton.icon(
-                            style: OutlinedButton.styleFrom(
-                              foregroundColor: AppColors.figmaCoffee,
-                              side: const BorderSide(
-                                color: Color(0xFFD6C2B2),
+                          child: SizedBox(
+                            height: 44,
+                            child: OutlinedButton.icon(
+                              style: OutlinedButton.styleFrom(
+                                foregroundColor: AppColors.figmaCoffee,
+                                side: const BorderSide(
+                                  color: Color(0xFFD6C2B2),
+                                ),
+                                shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(12),
+                                ),
                               ),
-                              shape: RoundedRectangleBorder(
-                                borderRadius: BorderRadius.circular(12),
-                              ),
-                              padding: const EdgeInsets.symmetric(vertical: 10),
-                            ),
-                            onPressed: _isSendingEmail
-                                ? null
-                                : _handleSendOrResendEmail,
-                            icon: _isSendingEmail
-                                ? const SizedBox(
-                                    width: 15,
-                                    height: 15,
-                                    child: CircularProgressIndicator(
-                                      strokeWidth: 2,
-                                      color: AppColors.figmaCoffee,
-                                    ),
-                                  )
-                                : const Icon(Icons.email_outlined, size: 17),
-                            label: FittedBox(
-                              fit: BoxFit.scaleDown,
-                              child: Text(
-                                _emailSent ? 'Kirim Ulang Email' : 'Kirim Email',
-                                style: GoogleFonts.plusJakartaSans(
-                                  fontSize: 12,
-                                  fontWeight: FontWeight.w700,
+                              onPressed: _isSendingEmail
+                                  ? null
+                                  : _handleSendOrResendEmail,
+                              icon: _isSendingEmail
+                                  ? const SizedBox(
+                                      width: 15,
+                                      height: 15,
+                                      child: CircularProgressIndicator(
+                                        strokeWidth: 2,
+                                        color: AppColors.figmaCoffee,
+                                      ),
+                                    )
+                                  : const Icon(Icons.email_outlined, size: 17),
+                              label: FittedBox(
+                                fit: BoxFit.scaleDown,
+                                child: Text(
+                                  'Kirim Ulang Email',
+                                  style: GoogleFonts.plusJakartaSans(
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w700,
+                                  ),
                                 ),
                               ),
                             ),
@@ -697,26 +812,28 @@ class _CustomerReceiptDialogState extends State<CustomerReceiptDialog> {
                         ),
                         const SizedBox(width: 8),
                         Expanded(
-                          child: OutlinedButton.icon(
-                            style: OutlinedButton.styleFrom(
-                              foregroundColor: AppColors.figmaCoffee,
-                              side: const BorderSide(
-                                color: Color(0xFFD6C2B2),
+                          child: SizedBox(
+                            height: 44,
+                            child: OutlinedButton.icon(
+                              style: OutlinedButton.styleFrom(
+                                foregroundColor: AppColors.figmaCoffee,
+                                side: const BorderSide(
+                                  color: Color(0xFFD6C2B2),
+                                ),
+                                shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(12),
+                                ),
                               ),
-                              shape: RoundedRectangleBorder(
-                                borderRadius: BorderRadius.circular(12),
-                              ),
-                              padding: const EdgeInsets.symmetric(vertical: 10),
-                            ),
-                            onPressed: _handleCopyText,
-                            icon: const Icon(Icons.copy_rounded, size: 16),
-                            label: FittedBox(
-                              fit: BoxFit.scaleDown,
-                              child: Text(
-                                'Salin Struk',
-                                style: GoogleFonts.plusJakartaSans(
-                                  fontSize: 12,
-                                  fontWeight: FontWeight.w700,
+                              onPressed: _handleCopyText,
+                              icon: const Icon(Icons.copy_rounded, size: 16),
+                              label: FittedBox(
+                                fit: BoxFit.scaleDown,
+                                child: Text(
+                                  'Salin Struk',
+                                  style: GoogleFonts.plusJakartaSans(
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w700,
+                                  ),
                                 ),
                               ),
                             ),
@@ -744,7 +861,7 @@ class _CustomerReceiptDialogState extends State<CustomerReceiptDialog> {
             label,
             style: GoogleFonts.plusJakartaSans(
               fontSize: 12,
-              color: const Color(0xFF8C7769),
+              color: AppColors.textMuted,
             ),
           ),
           const SizedBox(width: 12),
