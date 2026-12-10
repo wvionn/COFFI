@@ -8,13 +8,13 @@ import 'favorite_heart_button.dart';
 
 class CustomerProductCard extends StatelessWidget {
   final ProductModel product;
-  final VoidCallback onAddToCart;
+  final VoidCallback? onAddToCart;
   final VoidCallback? onTap;
 
   const CustomerProductCard({
     super.key,
     required this.product,
-    required this.onAddToCart,
+    this.onAddToCart,
     this.onTap,
   });
 
@@ -114,7 +114,7 @@ class CustomerProductCard extends StatelessWidget {
                         style: GoogleFonts.plusJakartaSans(
                           fontSize: 11.5,
                           fontWeight: FontWeight.w500,
-                          color: const Color(0xFF9E8E82),
+                          color: AppColors.textMuted,
                         ),
                       ),
 
@@ -126,36 +126,71 @@ class CustomerProductCard extends StatelessWidget {
                         crossAxisAlignment: CrossAxisAlignment.center,
                         children: [
                           // Price text without broken wraps!
-                          Text(
-                            CurrencyFormatter.formatRupiah(product.price),
-                            style: GoogleFonts.plusJakartaSans(
-                              fontSize: 15,
-                              fontWeight: FontWeight.w900,
-                              letterSpacing: -0.3,
-                              color: AppColors.textPrimary,
+                          Expanded(
+                            child: FittedBox(
+                              fit: BoxFit.scaleDown,
+                              alignment: Alignment.centerLeft,
+                              child: Text(
+                                CurrencyFormatter.formatRupiah(product.price),
+                                maxLines: 1,
+                                style: GoogleFonts.plusJakartaSans(
+                                  fontSize: 15,
+                                  fontWeight: FontWeight.w900,
+                                  letterSpacing: -0.3,
+                                  color: AppColors.textPrimary,
+                                ),
+                              ),
                             ),
                           ),
+                          const SizedBox(width: 8),
 
-                          // Plus Button
-                          InkWell(
-                            onTap: isOutOfStock ? null : onAddToCart,
-                            borderRadius: BorderRadius.circular(18),
-                            child: Container(
-                              width: 34,
-                              height: 34,
-                              decoration: BoxDecoration(
-                                color: isOutOfStock
-                                    ? const Color(0xFFE5E7EB)
-                                    : AppColors.figmaCoffee,
-                                shape: BoxShape.circle,
-                              ),
-                              child: Center(
-                                child: Icon(
-                                  Icons.add_rounded,
-                                  color: isOutOfStock
-                                      ? const Color(0xFF9CA3AF)
-                                      : Colors.white,
-                                  size: 20,
+                          // Plus Button (44x44 tap target around 34x34 circle)
+                          Semantics(
+                            button: true,
+                            enabled: !isOutOfStock,
+                            label: isOutOfStock
+                                ? '${product.name} stok habis'
+                                : 'Pilih opsi dan tambah ${product.name}',
+                            child: MouseRegion(
+                              cursor: isOutOfStock
+                                  ? SystemMouseCursors.forbidden
+                                  : SystemMouseCursors.click,
+                              child: GestureDetector(
+                                behavior: HitTestBehavior.opaque,
+                                // Swallow taps when disabled so they don't bubble to the card InkWell.
+                                onTap: isOutOfStock ? () {} : null,
+                                child: InkWell(
+                                  onTap: isOutOfStock
+                                      ? null
+                                      : (onAddToCart ??
+                                            () => CustomerProductCustomizationSheet
+                                                .show(context, product)),
+                                  borderRadius: BorderRadius.circular(22),
+                                  child: SizedBox(
+                                    width: 44,
+                                    height: 44,
+                                    child: Center(
+                                      child: Container(
+                                        width: 34,
+                                        height: 34,
+                                        decoration: BoxDecoration(
+                                          color: isOutOfStock
+                                              ? const Color(0xFFE5E7EB)
+                                              : AppColors.figmaCoffee,
+                                          shape: BoxShape.circle,
+                                        ),
+                                        child: Center(
+                                          child: Icon(
+                                            Icons.add_rounded,
+                                            color: isOutOfStock
+                                                ? const Color(0xFF4B5563)
+                                                : Colors.white,
+                                            size: 20,
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                  ),
                                 ),
                               ),
                             ),
@@ -186,7 +221,7 @@ class CustomerProductCard extends StatelessWidget {
           style: GoogleFonts.plusJakartaSans(
             fontSize: 9.5,
             fontWeight: FontWeight.w800,
-            color: const Color(0xFFDC2626),
+            color: const Color(0xFF991B1B),
           ),
         ),
       );

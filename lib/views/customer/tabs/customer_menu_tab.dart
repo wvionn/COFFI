@@ -2,9 +2,9 @@ import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:provider/provider.dart';
 import '../../../core/constants/app_colors.dart';
-import '../../../providers/cart_provider.dart';
 import '../../../providers/menu_provider.dart';
 import '../widgets/customer_product_card.dart';
+import '../widgets/customer_product_customization_sheet.dart';
 
 class CustomerMenuTab extends StatefulWidget {
   final bool autoFocusSearch;
@@ -54,7 +54,6 @@ class _CustomerMenuTabState extends State<CustomerMenuTab> {
   @override
   Widget build(BuildContext context) {
     final menu = context.watch<MenuProvider>();
-    final cart = context.read<CartProvider>();
 
     // Dynamic category list from MenuProvider with Favorit quick-filter
     final categories = [
@@ -272,17 +271,10 @@ class _CustomerMenuTabState extends State<CustomerMenuTab> {
                     final product = products[index];
                     return CustomerProductCard(
                       product: product,
-                      onAddToCart: () {
-                        cart.addItem(product: product);
-                        ScaffoldMessenger.of(context).hideCurrentSnackBar();
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          SnackBar(
-                            content: Text('${product.name} ditambahkan ke keranjang.'),
-                            duration: const Duration(seconds: 1),
-                            backgroundColor: AppColors.figmaCoffee,
-                          ),
-                        );
-                      },
+                      onAddToCart: () => CustomerProductCustomizationSheet.show(
+                        context,
+                        product,
+                      ),
                     );
                   },
                 ),

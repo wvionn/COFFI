@@ -8,18 +8,19 @@ import 'favorite_heart_button.dart';
 
 class CustomerFavoriteCard extends StatelessWidget {
   final ProductModel product;
-  final VoidCallback onAddToCart;
+  final VoidCallback? onAddToCart;
   final VoidCallback? onTap;
 
   const CustomerFavoriteCard({
     super.key,
     required this.product,
-    required this.onAddToCart,
+    this.onAddToCart,
     this.onTap,
   });
 
   @override
   Widget build(BuildContext context) {
+    final isOutOfStock = product.trackStock && product.stock <= 0;
     return Container(
       width: 168,
       margin: const EdgeInsets.only(right: 14),
@@ -71,6 +72,29 @@ class CustomerFavoriteCard extends StatelessWidget {
                           iconSize: 16,
                         ),
                       ),
+                      if (isOutOfStock)
+                        Positioned(
+                          top: 6,
+                          left: 6,
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 7,
+                              vertical: 3,
+                            ),
+                            decoration: BoxDecoration(
+                              color: const Color(0xFFFEE2E2),
+                              borderRadius: BorderRadius.circular(8),
+                            ),
+                            child: Text(
+                              'HABIS',
+                              style: GoogleFonts.plusJakartaSans(
+                                fontSize: 9.5,
+                                fontWeight: FontWeight.w800,
+                                color: const Color(0xFF991B1B),
+                              ),
+                            ),
+                          ),
+                        ),
                     ],
                   ),
                 ),
@@ -100,11 +124,11 @@ class CustomerFavoriteCard extends StatelessWidget {
                   style: GoogleFonts.plusJakartaSans(
                     fontSize: 11,
                     fontWeight: FontWeight.w500,
-                    color: const Color(0xFF9E8E82),
+                    color: AppColors.textMuted,
                   ),
                 ),
 
-                const SizedBox(height: 10),
+                const SizedBox(height: 8),
 
                 // Bottom Row: Price (Single Line, Never Broken!) & Plus Button
                 Row(
@@ -128,24 +152,55 @@ class CustomerFavoriteCard extends StatelessWidget {
                         ),
                       ),
                     ),
-                    const SizedBox(width: 8),
+                    const SizedBox(width: 4),
 
-                    // Circular Plus Button
-                    InkWell(
-                      onTap: onAddToCart,
-                      borderRadius: BorderRadius.circular(18),
-                      child: Container(
-                        width: 32,
-                        height: 32,
-                        decoration: const BoxDecoration(
-                          color: AppColors.figmaCoffee,
-                          shape: BoxShape.circle,
-                        ),
-                        child: const Center(
-                          child: Icon(
-                            Icons.add_rounded,
-                            color: Colors.white,
-                            size: 20,
+                    // Circular Plus Button (44x44 tap target around 32x32 circle)
+                    Semantics(
+                      button: true,
+                      enabled: !isOutOfStock,
+                      label: isOutOfStock
+                          ? '${product.name} stok habis'
+                          : 'Pilih opsi dan tambah ${product.name}',
+                      child: MouseRegion(
+                        cursor: isOutOfStock
+                            ? SystemMouseCursors.forbidden
+                            : SystemMouseCursors.click,
+                        child: GestureDetector(
+                          behavior: HitTestBehavior.opaque,
+                          // Swallow taps when disabled so they don't bubble to the card InkWell.
+                          onTap: isOutOfStock ? () {} : null,
+                          child: InkWell(
+                            onTap: isOutOfStock
+                                ? null
+                                : (onAddToCart ??
+                                      () => CustomerProductCustomizationSheet
+                                          .show(context, product)),
+                            borderRadius: BorderRadius.circular(22),
+                            child: SizedBox(
+                              width: 44,
+                              height: 44,
+                              child: Center(
+                                child: Container(
+                                  width: 32,
+                                  height: 32,
+                                  decoration: BoxDecoration(
+                                    color: isOutOfStock
+                                        ? const Color(0xFFE5E7EB)
+                                        : AppColors.figmaCoffee,
+                                    shape: BoxShape.circle,
+                                  ),
+                                  child: Center(
+                                    child: Icon(
+                                      Icons.add_rounded,
+                                      color: isOutOfStock
+                                          ? const Color(0xFF4B5563)
+                                          : Colors.white,
+                                      size: 20,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ),
                           ),
                         ),
                       ),

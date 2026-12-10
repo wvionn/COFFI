@@ -3,9 +3,9 @@ import 'package:google_fonts/google_fonts.dart';
 import 'package:provider/provider.dart';
 import '../../../core/constants/app_colors.dart';
 import '../../../providers/auth_provider.dart';
-import '../../../providers/cart_provider.dart';
 import '../../../providers/menu_provider.dart';
 import '../widgets/customer_favorite_card.dart';
+import '../widgets/customer_product_customization_sheet.dart';
 import '../widgets/banner.dart';
 
 class CustomerDashboardTab extends StatefulWidget {
@@ -100,7 +100,6 @@ class _CustomerDashboardTabState extends State<CustomerDashboardTab> {
   Widget build(BuildContext context) {
     final auth = context.watch<AuthProvider>();
     final menu = context.watch<MenuProvider>();
-    final cart = context.read<CartProvider>();
     final profile = auth.currentProfile;
 
     // First name extraction for warm friendly greeting: "Halo, Budi 👋"
@@ -340,10 +339,100 @@ class _CustomerDashboardTabState extends State<CustomerDashboardTab> {
           // Horizontal Favorites List
           SizedBox(
             height: 272,
-            child: favorites.isEmpty
-                ? const Center(
-                    child: CircularProgressIndicator(
-                      color: AppColors.figmaCoffee,
+            child: (menu.isLoading && favorites.isEmpty)
+                ? Center(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const CircularProgressIndicator(
+                          color: AppColors.figmaCoffee,
+                        ),
+                        const SizedBox(height: 12),
+                        Text(
+                          'Memuat menu favorit...',
+                          style: GoogleFonts.plusJakartaSans(
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w600,
+                            color: AppColors.textSecondary,
+                          ),
+                        ),
+                      ],
+                    ),
+                  )
+                : favorites.isEmpty
+                ? Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 20),
+                    child: Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 20,
+                        vertical: 20,
+                      ),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFFAF6F2),
+                        borderRadius: BorderRadius.circular(20),
+                        border: Border.all(color: const Color(0xFFEADBCE)),
+                      ),
+                      child: Column(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          const Icon(
+                            Icons.local_cafe_outlined,
+                            size: 30,
+                            color: AppColors.figmaCoffee,
+                          ),
+                          const SizedBox(height: 10),
+                          Text(
+                            'Menu belum berhasil dimuat',
+                            textAlign: TextAlign.center,
+                            style: GoogleFonts.plusJakartaSans(
+                              fontSize: 14,
+                              fontWeight: FontWeight.w800,
+                              color: AppColors.textPrimary,
+                            ),
+                          ),
+                          const SizedBox(height: 4),
+                          Text(
+                            'Periksa koneksi internet Anda lalu muat ulang daftar menu.',
+                            textAlign: TextAlign.center,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: GoogleFonts.plusJakartaSans(
+                              fontSize: 12,
+                              height: 1.4,
+                              color: AppColors.textSecondary,
+                            ),
+                          ),
+                          const SizedBox(height: 14),
+                          SizedBox(
+                            height: 44,
+                            child: ElevatedButton.icon(
+                              style: ElevatedButton.styleFrom(
+                                backgroundColor: AppColors.figmaCoffee,
+                                foregroundColor: Colors.white,
+                                elevation: 0,
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 18,
+                                ),
+                                shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(14),
+                                ),
+                              ),
+                              onPressed: () => context
+                                  .read<MenuProvider>()
+                                  .refreshProducts(syncPending: false),
+                              icon: const Icon(Icons.refresh_rounded, size: 18),
+                              label: Text(
+                                'Muat Ulang',
+                                style: GoogleFonts.plusJakartaSans(
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
                     ),
                   )
                 : ListView.builder(
@@ -355,19 +444,11 @@ class _CustomerDashboardTabState extends State<CustomerDashboardTab> {
                       final product = favorites[index];
                       return CustomerFavoriteCard(
                         product: product,
-                        onAddToCart: () {
-                          cart.addItem(product: product);
-                          ScaffoldMessenger.of(context).hideCurrentSnackBar();
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            SnackBar(
-                              content: Text(
-                                '${product.name} ditambahkan ke keranjang.',
-                              ),
-                              duration: const Duration(seconds: 1),
-                              backgroundColor: AppColors.figmaCoffee,
+                        onAddToCart: () =>
+                            CustomerProductCustomizationSheet.show(
+                              context,
+                              product,
                             ),
-                          );
-                        },
                       );
                     },
                   ),

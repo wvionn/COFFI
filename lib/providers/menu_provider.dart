@@ -139,6 +139,7 @@ class MenuProvider extends ChangeNotifier {
   ];
 
   bool _isLoading = false;
+  bool _disposed = false;
 
   String? _selectedCategoryId; // null = Semua
   String _searchQuery = '';
@@ -185,27 +186,81 @@ class MenuProvider extends ChangeNotifier {
     _isLoading = true;
     notifyListeners();
 
-    await _loadFavorites();
-    _categories = await _service.fetchCategories();
-    _products = await _service.fetchProducts();
-    _stockMovements = await _service.fetchStockMovements();
-
-    _isLoading = false;
-    notifyListeners();
-
     _productsSubscription?.cancel();
     _productsSubscription = _service.productsStream.listen((updatedList) {
-      _products = updatedList;
-      notifyListeners();
+      if (_disposed) return;
+      if (updatedList.isNotEmpty || _products.isEmpty) {
+        _products = updatedList;
+        notifyListeners();
+      }
     });
 
     _stockMovementsSubscription?.cancel();
     _stockMovementsSubscription = _service.stockMovementsStream.listen((
       updatedMovements,
     ) {
+      if (_disposed) return;
       _stockMovements = updatedMovements;
       notifyListeners();
     });
+
+    await _loadFavorites();
+    if (_disposed) return;
+
+    // Preload local cache so Beranda renders immediately without waiting on network.
+    final cachedProducts = await _service.fetchProductsOfflineSafe();
+    final cachedCategories = _service.fetchCategoriesOfflineSafe();
+    if (_disposed) return;
+
+    if (cachedProducts.isNotEmpty && _products.isEmpty) {
+      _products = cachedProducts;
+    }
+    if (cachedCategories.isNotEmpty && _categories.isEmpty) {
+      _categories = cachedCategories;
+    }
+    if (_products.isNotEmpty) {
+      _isLoading = false;
+    }
+    notifyListeners();
+
+    await _fetchRemoteCatalogAndRefreshStock();
+  }
+
+  Future<void> _fetchRemoteCatalogAndRefreshStock() async {
+    try {
+      final results = await Future.wait([
+        _service.fetchCategories(),
+        _service.fetchProducts(),
+      ]);
+      if (_disposed) return;
+
+      final remoteCategories = results[0] as List<CategoryModel>;
+      final remoteProducts = results[1] as List<ProductModel>;
+      if (remoteCategories.isNotEmpty || _categories.isEmpty) {
+        _categories = remoteCategories;
+      }
+      if (remoteProducts.isNotEmpty || _products.isEmpty) {
+        _products = remoteProducts;
+      }
+    } catch (e) {
+      debugPrint('Notice MenuProvider remote fetch: $e');
+    } finally {
+      if (!_disposed) {
+        _isLoading = false;
+        notifyListeners();
+      }
+    }
+
+    unawaited(() async {
+      try {
+        final movements = await _service.fetchStockMovements();
+        if (_disposed) return;
+        _stockMovements = movements;
+        notifyListeners();
+      } catch (e) {
+        debugPrint('Notice MenuProvider background stock movements: $e');
+      }
+    }());
   }
 
   void selectCategory(String? categoryId) {
@@ -406,16 +461,19 @@ class MenuProvider extends ChangeNotifier {
     return success;
   }
 
-  Future<void> refreshProducts() async {
-    try {
-      await _service.syncPendingData();
-    } catch (e) {
-      debugPrint('Notice refreshProducts syncPendingData: $e');
+  Future<void> refreshProducts({bool syncPending = true}) async {
+    if (!_disposed) {
+      _isLoading = true;
+      notifyListeners();
     }
-    _categories = await _service.fetchCategories();
-    _products = await _service.fetchProducts();
-    _stockMovements = await _service.fetchStockMovements();
-    notifyListeners();
+    if (syncPending) {
+      try {
+        await _service.syncPendingData();
+      } catch (e) {
+        debugPrint('Notice refreshProducts syncPendingData: $e');
+      }
+    }
+    await _fetchRemoteCatalogAndRefreshStock();
   }
 
   Future<int> syncPendingNow() async {
@@ -434,6 +492,7 @@ class MenuProvider extends ChangeNotifier {
 
   @override
   void dispose() {
+    _disposed = true;
     _productsSubscription?.cancel();
     _stockMovementsSubscription?.cancel();
     super.dispose();
