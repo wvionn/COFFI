@@ -14,7 +14,14 @@ async function sha512Hex(input: string): Promise<string> {
     .join("");
 }
 
-function makeQueueNumber(invoiceNumber: string): string {
+function makeQueueNumber(
+  invoiceNumber: string,
+  explicitQueueNumber?: unknown,
+): string {
+  const explicitNum = Number(explicitQueueNumber);
+  if (Number.isFinite(explicitNum) && explicitNum > 0) {
+    return `#${String(Math.floor(explicitNum)).padStart(2, "0")}`;
+  }
   const match = /(\d+)$/.exec((invoiceNumber || "").trim());
   if (match) {
     const num = parseInt(match[1], 10);
@@ -152,15 +159,30 @@ Deno.serve(async (req: Request) => {
           .eq("order_id", orderId);
       }
 
-      // Keep orders.status at `menunggu_validasi` so Kasir explicitly verifies
-      // the settled payment before the order enters Kitchen KDS.
+      // Auto-transition menunggu_validasi -> pending so paid orders enter Kitchen KDS immediately
+      const currentStatus = String(orderRow?.status || "").trim().toLowerCase();
+      if (
+        currentStatus === "menunggu_validasi" ||
+        currentStatus === "waiting_validation"
+      ) {
+        const { error: statusErr } = await supabase
+          .from("orders")
+          .update({ status: "pending", updated_at: nowIso })
+          .eq("id", orderId);
+        if (statusErr) {
+          await supabase
+            .from("orders")
+            .update({ status: "pending" })
+            .eq("id", orderId);
+        }
+      }
 
       // Auto-send HTML invoice email if not yet emailed
       let emailResult = { sent: false, message: "Skipped" };
       if (!paymentRow.invoice_emailed_at && orderRow) {
         let recipientEmail = String(orderRow.customer_email || "").trim();
 
-        // Fallback: check profiles.email if customer_id is set
+        // Fallback 1: check profiles.email if customer_id is set
         if (!recipientEmail && orderRow.customer_id) {
           const { data: prof } = await supabase
             .from("profiles")
@@ -168,6 +190,18 @@ Deno.serve(async (req: Request) => {
             .eq("id", orderRow.customer_id)
             .maybeSingle();
           if (prof?.email) recipientEmail = String(prof.email).trim();
+        }
+
+        // Fallback 2: check Supabase Auth user email by customer_id
+        if (!recipientEmail && orderRow.customer_id) {
+          try {
+            const { data: authUserRes } = await supabase.auth.admin.getUserById(
+              String(orderRow.customer_id),
+            );
+            if (authUserRes?.user?.email) {
+              recipientEmail = String(authUserRes.user.email).trim();
+            }
+          } catch (_) {}
         }
 
         if (
@@ -217,37 +251,80 @@ Deno.serve(async (req: Request) => {
           const totalAmount = Number(
             orderRow.total_amount ?? subtotalAmount + taxAmount,
           );
-          const outletName = String(storeRow?.outlet_name || "COFFI Bekasi");
-          const taxLabel = String(
-            orderRow.tax_label ||
-              (storeRow?.tax_label
-                ? `${storeRow.tax_label} (${storeRow.tax_rate ?? 11}%)`
-                : "Pajak"),
-          );
 
-          emailResult = await dispatchInvoiceEmailViaResend({
-            toEmail: recipientEmail,
-            outletName,
-            invoiceNumber,
-            queueNumber: makeQueueNumber(invoiceNumber),
-            customerName: String(orderRow.customer_name || "Pelanggan"),
-            orderType: String(orderRow.order_type || "dine_in"),
-            paymentMethod: String(paymentRow.payment_method || "qris"),
-            paymentStatus: "paid",
-            createdAtIso: String(orderRow.created_at || nowIso),
-            subtotalAmount,
-            taxLabel,
-            taxAmount,
-            totalAmount,
-            orderNotes: orderRow.notes ? String(orderRow.notes) : null,
-            items,
-          });
+          // Atomically claim invoice_emailed_at before dispatching SMTP to prevent duplicate emails
+          const { data: claimedRows } =
+            totalAmount > 0
+              ? await supabase
+                  .from("payments")
+                  .update({ invoice_emailed_at: nowIso })
+                  .eq("order_id", orderId)
+                  .is("invoice_emailed_at", null)
+                  .select("id")
+              : { data: [] };
 
-          if (emailResult.sent) {
-            await supabase
-              .from("payments")
-              .update({ invoice_emailed_at: new Date().toISOString() })
-              .eq("order_id", orderId);
+          if (claimedRows && claimedRows.length > 0) {
+            const outletName = String(storeRow?.outlet_name || "COFFI Bekasi");
+            const taxLabel = String(
+              orderRow.tax_label ||
+                (storeRow?.tax_label
+                  ? `${storeRow.tax_label} (${storeRow.tax_rate ?? 11}%)`
+                  : "Pajak"),
+            );
+
+            const emailTask = (async () => {
+              try {
+                const res = await dispatchInvoiceEmailViaResend({
+                  toEmail: recipientEmail,
+                  outletName,
+                  invoiceNumber,
+                  queueNumber: makeQueueNumber(
+                    invoiceNumber,
+                    orderRow.queue_number,
+                  ),
+                  customerName: String(orderRow.customer_name || "Pelanggan"),
+                  orderType: String(orderRow.order_type || "dine_in"),
+                  paymentMethod: String(paymentRow.payment_method || "qris"),
+                  paymentStatus: "paid",
+                  createdAtIso: String(orderRow.created_at || nowIso),
+                  subtotalAmount,
+                  taxLabel,
+                  taxAmount,
+                  totalAmount,
+                  orderNotes: orderRow.notes ? String(orderRow.notes) : null,
+                  items,
+                });
+                if (!res.sent) {
+                  await supabase
+                    .from("payments")
+                    .update({ invoice_emailed_at: null })
+                    .eq("order_id", orderId);
+                }
+                return res;
+              } catch (bgErr) {
+                console.error("Webhook background email error:", bgErr);
+                await supabase
+                  .from("payments")
+                  .update({ invoice_emailed_at: null })
+                  .eq("order_id", orderId);
+                return { sent: false, message: String(bgErr) };
+              }
+            })();
+
+            if (
+              typeof EdgeRuntime !== "undefined" &&
+              typeof EdgeRuntime.waitUntil === "function"
+            ) {
+              EdgeRuntime.waitUntil(emailTask);
+              emailResult = {
+                sent: true,
+                message: `Receipt sedang dikirim ke ${recipientEmail}`,
+              };
+            } else {
+              emailResult = await emailTask;
+            }
+          } else {
+            emailResult = { sent: true, message: "Already emailed" };
           }
         }
       }

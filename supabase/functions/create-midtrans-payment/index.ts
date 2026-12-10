@@ -24,7 +24,14 @@ function getMidtransBaseUrl(): string {
     : "https://api.sandbox.midtrans.com/v2";
 }
 
-function makeQueueNumber(invoiceNumber: string): string {
+function makeQueueNumber(
+  invoiceNumber: string,
+  explicitQueueNumber?: unknown,
+): string {
+  const explicitNum = Number(explicitQueueNumber);
+  if (Number.isFinite(explicitNum) && explicitNum > 0) {
+    return `#${String(Math.floor(explicitNum)).padStart(2, "0")}`;
+  }
   const match = /(\d+)$/.exec((invoiceNumber || "").trim());
   if (match) {
     const num = parseInt(match[1], 10);
@@ -33,6 +40,19 @@ function makeQueueNumber(invoiceNumber: string): string {
     }
   }
   return "#01";
+}
+
+function getWibTodayParts(): { ymd: string; dateCode: string } {
+  const parts = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Jakarta",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).formatToParts(new Date());
+  const y = parts.find((p) => p.type === "year")?.value || "2026";
+  const m = parts.find((p) => p.type === "month")?.value || "01";
+  const d = parts.find((p) => p.type === "day")?.value || "01";
+  return { ymd: `${y}-${m}-${d}`, dateCode: `${y}${m}${d}` };
 }
 
 function sanitizeMidtransOrderId(invoiceNumber: string, orderId: string): string {
@@ -152,7 +172,7 @@ async function loadScanOrderSummary(
     order_id: orderId,
     outlet_name: outletName,
     invoice_number: invoiceNumber,
-    queue_number: makeQueueNumber(invoiceNumber),
+    queue_number: makeQueueNumber(invoiceNumber, orderRow.queue_number),
     customer_name: String(orderRow.customer_name || "Pelanggan"),
     customer_email: String(orderRow.customer_email || "").trim(),
     order_type: String(orderRow.order_type || "dine_in"),
@@ -250,13 +270,28 @@ async function markPaidAndEmail(
       .eq("order_id", orderId);
   }
 
-  // Keep orders.status at `menunggu_validasi` so Kasir explicitly validates
-  // payment before the order enters Kitchen KDS.
+  // Auto-promote order from menunggu_validasi -> pending so Kitchen KDS processes it immediately
   const { data: orderRow } = await supabase
     .from("orders")
     .select("*")
     .eq("id", orderId)
     .maybeSingle();
+
+  const currentStatus = String(orderRow?.status || "").trim().toLowerCase();
+  if (
+    currentStatus === "menunggu_validasi" ||
+    currentStatus === "waiting_validation"
+  ) {
+    await updateOrderStatusSafe(supabase, orderId, "pending", nowIso);
+  }
+
+  // Never send a broken Rp 0 / empty receipt email if the order row does not exist in DB
+  if (!orderRow) {
+    return {
+      emailSent: false,
+      emailMessage: "Data pesanan belum tersinkron di database, pengiriman email dilewati.",
+    };
+  }
 
   // Send invoice email once if not already sent
   if (existingPay?.invoice_emailed_at) {
@@ -268,12 +303,38 @@ async function markPaidAndEmail(
   const isDummyDemoEmail = (e: string) =>
     e.toLowerCase().endsWith("@coffi.com");
 
-  const targetEmail =
+  let targetEmail =
     rawFallbackEmail.includes("@") && !isDummyDemoEmail(rawFallbackEmail)
       ? rawFallbackEmail
       : rawOrderEmail.includes("@") && !isDummyDemoEmail(rawOrderEmail)
         ? rawOrderEmail
         : "";
+
+  // Fallback 1: check profiles.email by customer_id
+  if (!targetEmail && orderRow?.customer_id) {
+    const { data: prof } = await supabase
+      .from("profiles")
+      .select("email")
+      .eq("id", orderRow.customer_id)
+      .maybeSingle();
+    const profEmail = String(prof?.email || "").trim();
+    if (profEmail.includes("@") && !isDummyDemoEmail(profEmail)) {
+      targetEmail = profEmail;
+    }
+  }
+
+  // Fallback 2: check Supabase Auth user email by customer_id
+  if (!targetEmail && orderRow?.customer_id) {
+    try {
+      const { data: authUserRes } = await supabase.auth.admin.getUserById(
+        String(orderRow.customer_id),
+      );
+      const authEmail = String(authUserRes?.user?.email || "").trim();
+      if (authEmail.includes("@") && !isDummyDemoEmail(authEmail)) {
+        targetEmail = authEmail;
+      }
+    } catch (_) {}
+  }
 
   if (!targetEmail) {
     return {
@@ -316,44 +377,88 @@ async function markPaidAndEmail(
   );
 
   const invoiceNumber = String(
-    orderRow?.invoice_number || orderRow?.order_number || midtransOrderId,
+    orderRow.invoice_number || orderRow.order_number || midtransOrderId,
   );
-  const subtotalAmount = Number(orderRow?.subtotal_amount ?? orderRow?.subtotal ?? 0);
-  const taxAmount = Number(orderRow?.tax_amount ?? orderRow?.tax ?? 0);
-  const totalAmount = Number(orderRow?.total_amount ?? subtotalAmount + taxAmount);
+  const subtotalAmount = Number(orderRow.subtotal_amount ?? orderRow.subtotal ?? 0);
+  const taxAmount = Number(orderRow.tax_amount ?? orderRow.tax ?? 0);
+  const totalAmount = Number(orderRow.total_amount ?? subtotalAmount + taxAmount);
+  if (totalAmount <= 0) {
+    return {
+      emailSent: false,
+      emailMessage: "Total pembayaran tidak valid, pengiriman email dilewati.",
+    };
+  }
+
+  // Atomically claim invoice_emailed_at BEFORE firing background SMTP to prevent duplicate emails
+  if (existingPay) {
+    const { data: claimedRows } = await supabase
+      .from("payments")
+      .update({ invoice_emailed_at: nowIso })
+      .eq("order_id", orderId)
+      .is("invoice_emailed_at", null)
+      .select("id");
+    if (!claimedRows || claimedRows.length === 0) {
+      return { emailSent: true, emailMessage: "Invoice sudah terkirim sebelumnya." };
+    }
+  }
+
   const outletName = String(storeRow?.outlet_name || "COFFI Bekasi");
   const taxLabel = String(
-    orderRow?.tax_label ||
+    orderRow.tax_label ||
       (storeRow?.tax_label
         ? `${storeRow.tax_label} (${storeRow.tax_rate ?? 11}%)`
         : "Pajak"),
   );
 
-  const emailRes = await dispatchInvoiceEmailViaResend({
-    toEmail: targetEmail,
-    outletName,
-    invoiceNumber,
-    queueNumber: makeQueueNumber(invoiceNumber),
-    customerName: String(orderRow?.customer_name || "Pelanggan"),
-    orderType: String(orderRow?.order_type || "dine_in"),
-    paymentMethod: String(existingPay?.payment_method || "qris"),
-    paymentStatus: "paid",
-    createdAtIso: String(orderRow?.created_at || nowIso),
-    subtotalAmount,
-    taxLabel,
-    taxAmount,
-    totalAmount,
-    orderNotes: orderRow?.notes ? String(orderRow.notes) : null,
-    items,
-  });
+  const sendEmailTask = (async () => {
+    try {
+      const emailRes = await dispatchInvoiceEmailViaResend({
+        toEmail: targetEmail,
+        outletName,
+        invoiceNumber,
+        queueNumber: makeQueueNumber(invoiceNumber, orderRow.queue_number),
+        customerName: String(orderRow.customer_name || "Pelanggan"),
+        orderType: String(orderRow.order_type || "dine_in"),
+        paymentMethod: String(existingPay?.payment_method || "qris"),
+        paymentStatus: "paid",
+        createdAtIso: String(orderRow.created_at || nowIso),
+        subtotalAmount,
+        taxLabel,
+        taxAmount,
+        totalAmount,
+        orderNotes: orderRow.notes ? String(orderRow.notes) : null,
+        items,
+      });
 
-  if (emailRes.sent) {
-    await supabase
-      .from("payments")
-      .update({ invoice_emailed_at: new Date().toISOString() })
-      .eq("order_id", orderId);
+      if (!emailRes.sent && existingPay) {
+        await supabase
+          .from("payments")
+          .update({ invoice_emailed_at: null })
+          .eq("order_id", orderId);
+      }
+      return emailRes;
+    } catch (bgErr) {
+      console.error("Background invoice email error:", bgErr);
+      if (existingPay) {
+        await supabase
+          .from("payments")
+          .update({ invoice_emailed_at: null })
+          .eq("order_id", orderId);
+      }
+      return { sent: false, message: String(bgErr) };
+    }
+  })();
+
+  // Run SMTP dispatch in background via EdgeRuntime.waitUntil so check_status responds in <500ms!
+  if (typeof EdgeRuntime !== "undefined" && typeof EdgeRuntime.waitUntil === "function") {
+    EdgeRuntime.waitUntil(sendEmailTask);
+    return {
+      emailSent: true,
+      emailMessage: `Receipt sedang dikirim ke ${targetEmail}`,
+    };
   }
 
+  const emailRes = await sendEmailTask;
   return { emailSent: emailRes.sent, emailMessage: emailRes.message };
 }
 
@@ -462,6 +567,85 @@ Deno.serve(async (req: Request) => {
     const action = String(body?.action || "charge");
 
     // ------------------------------------------------------------------
+    // ACTION 0: NEXT DAILY QUEUE NUMBER (RESETS TO #01 EVERY DAY WIB)
+    // ------------------------------------------------------------------
+    if (action === "next_daily_queue") {
+      const { ymd, dateCode } = getWibTodayParts();
+      let nextQueue = 1;
+      let resolvedDateCode = dateCode;
+
+      // 1. Prefer atomic DB RPC if migration has been applied
+      try {
+        const { data: rpcData, error: rpcErr } = await supabase.rpc(
+          "next_daily_queue_number",
+        );
+        if (!rpcErr && rpcData) {
+          const row = Array.isArray(rpcData) ? rpcData[0] : rpcData;
+          const q = Number(row?.queue_number);
+          if (Number.isFinite(q) && q > 0) {
+            nextQueue = Math.floor(q);
+            if (row?.date_code) resolvedDateCode = String(row.date_code);
+            return new Response(
+              JSON.stringify({
+                queue_number: nextQueue,
+                date_code: resolvedDateCode,
+                invoice_number: `INV/${resolvedDateCode}/${String(nextQueue).padStart(4, "0")}`,
+                source: "rpc",
+              }),
+              {
+                status: 200,
+                headers: { ...corsHeaders, "Content-Type": "application/json" },
+              },
+            );
+          }
+        }
+      } catch (_) {}
+
+      // 2. Fallback (works immediately without SQL): count ALL orders created today in WIB
+      const startOfDayWib = `${ymd}T00:00:00+07:00`;
+      const { data: todayOrders } = await supabase
+        .from("orders")
+        .select("id, invoice_number, order_number, queue_number")
+        .gte("created_at", startOfDayWib);
+
+      const rows = (todayOrders || []) as Array<Record<string, unknown>>;
+      const existingInvoices = new Set<string>();
+      let maxQueue = 0;
+      for (const r of rows) {
+        const inv = String(r.invoice_number || r.order_number || "").trim();
+        if (inv) existingInvoices.add(inv);
+        const q = Number(r.queue_number);
+        if (Number.isFinite(q) && q > maxQueue) {
+          maxQueue = Math.floor(q);
+        }
+      }
+
+      nextQueue = Math.max(rows.length, maxQueue) + 1;
+      let candidateInvoice = `INV/${resolvedDateCode}/${String(nextQueue).padStart(4, "0")}`;
+      let bump = 0;
+      while (existingInvoices.has(candidateInvoice) && bump < 50) {
+        bump++;
+        candidateInvoice = `INV/${resolvedDateCode}/${String(nextQueue + bump).padStart(4, "0")}`;
+      }
+      if (bump > 0) {
+        nextQueue = nextQueue + bump;
+      }
+
+      return new Response(
+        JSON.stringify({
+          queue_number: nextQueue,
+          date_code: resolvedDateCode,
+          invoice_number: candidateInvoice,
+          source: "daily_count",
+        }),
+        {
+          status: 200,
+          headers: { ...corsHeaders, "Content-Type": "application/json" },
+        },
+      );
+    }
+
+    // ------------------------------------------------------------------
     // ACTION 0A: GET ORDER DETAILS FOR MOBILE QRIS PAYMENT UI (SANDBOX-ONLY)
     // ------------------------------------------------------------------
     if (action === "get_scan_order") {
@@ -559,7 +743,7 @@ Deno.serve(async (req: Request) => {
           ...existingSummary,
           is_paid: true,
           payment_status: "paid",
-          is_validated: existingSummary.is_validated,
+          is_validated: true,
           is_cancelled: existingSummary.is_cancelled,
           wallet_name: walletName,
           paid_at: new Date().toISOString(),
@@ -1098,8 +1282,50 @@ Deno.serve(async (req: Request) => {
       ? String(chargeJson.transaction_id)
       : null;
 
-    // Persist Midtrans payment details & customer_email safely into Supabase
-    if (customerEmail.includes("@")) {
+    // Self-heal: if client order push failed (e.g. duplicate invoice_number), ensure order & order_items exist before payments insert
+    if (!dbOrderRow) {
+      const fallbackInv =
+        invoiceNumber || `INV/${new Date().toISOString().slice(0, 10).replace(/-/g, "")}/${String(Date.now() % 9000 + 1000)}`;
+      const uniqueInv = `${fallbackInv}-${orderId.slice(0, 4).toUpperCase()}`;
+      const baseOrderInsert: Record<string, unknown> = {
+        id: orderId,
+        invoice_number: fallbackInv,
+        order_type: "dine_in",
+        customer_name: customerName || "Pelanggan",
+        ...(customerEmail.includes("@") ? { customer_email: customerEmail } : {}),
+        status: "menunggu_validasi",
+        subtotal_amount: verifiedSubtotal > 0 ? verifiedSubtotal : grossAmount - taxAmount,
+        tax_amount: taxAmount,
+        total_amount: grossAmount,
+      };
+      const { error: healErr } = await supabase
+        .from("orders")
+        .upsert(baseOrderInsert);
+      if (healErr) {
+        await supabase.from("orders").upsert({
+          ...baseOrderInsert,
+          invoice_number: uniqueInv,
+        });
+      }
+      if (rawItems.length > 0) {
+        const healedItems = rawItems.map((it) => ({
+          order_id: orderId,
+          product_id: it.product_id || null,
+          product_name: String(it.product_name || "Menu COFFI"),
+          quantity: Math.max(1, Math.round(Number(it.quantity) || 1)),
+          unit_price: Math.max(0, Math.round(Number(it.unit_price) || 0)),
+          subtotal: Math.max(
+            0,
+            Math.round(
+              Number(it.subtotal) ||
+                (Number(it.quantity) || 1) * (Number(it.unit_price) || 0),
+            ),
+          ),
+          notes: it.notes ? String(it.notes) : null,
+        }));
+        await supabase.from("order_items").insert(healedItems);
+      }
+    } else if (customerEmail.includes("@")) {
       await supabase
         .from("orders")
         .update({ customer_email: customerEmail })

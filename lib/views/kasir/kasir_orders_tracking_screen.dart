@@ -9,6 +9,7 @@ import '../../core/utils/currency_formatter.dart';
 import '../../models/order_model.dart';
 import '../../providers/order_provider.dart';
 import '../../services/midtrans_payment_service.dart';
+import '../../services/supabase_service.dart';
 
 class KasirOrdersTrackingScreen extends StatefulWidget {
   const KasirOrdersTrackingScreen({super.key});
@@ -465,7 +466,25 @@ class _KasirOrdersTrackingScreenState extends State<KasirOrdersTrackingScreen> {
   }
 
   Future<void> _dispatchInvoiceIfNeeded(OrderModel order) async {
-    final email = (order.customerEmail ?? '').trim();
+    String email = (order.customerEmail ?? '').trim();
+    if ((!email.contains('@') || email.toLowerCase().endsWith('@coffi.com')) &&
+        order.customerId != null &&
+        order.customerId!.trim().isNotEmpty &&
+        SupabaseService.instance.isConnected) {
+      try {
+        final prof = await SupabaseService.instance.client
+            .from('profiles')
+            .select('email')
+            .eq('id', order.customerId!.trim())
+            .maybeSingle();
+        final profEmail = (prof?['email']?.toString() ?? '').trim();
+        if (profEmail.contains('@') &&
+            !profEmail.toLowerCase().endsWith('@coffi.com')) {
+          email = profEmail;
+        }
+      } catch (_) {}
+    }
+
     if (!email.contains('@') || email.toLowerCase().endsWith('@coffi.com')) {
       return;
     }
@@ -695,13 +714,23 @@ class _KasirOrdersTrackingScreenState extends State<KasirOrdersTrackingScreen> {
   @override
   Widget build(BuildContext context) {
     final orderProvider = context.watch<OrderProvider>();
+    // Digital QRIS/VA orders enter Kitchen automatically once paid via Midtrans;
+    // Kasir only tracks active kitchen/ready/delivery orders + unpaid Cash-at-counter orders.
     final allOrders = orderProvider.orders
-        .where((o) => !o.isCancelled && !o.isCompleted)
+        .where(
+          (o) =>
+              !o.isCancelled &&
+              !o.isCompleted &&
+              (!o.isWaitingValidation || o.isCashPayment),
+        )
+        .toList();
+    final cashPendingOrders = allOrders
+        .where((o) => o.isWaitingValidation && o.isCashPayment)
         .toList();
 
     List<OrderModel> displayedOrders;
-    if (_selectedFilter == 'Perlu Validasi') {
-      displayedOrders = allOrders.where((o) => o.isWaitingValidation).toList();
+    if (_selectedFilter == 'Bayar Tunai') {
+      displayedOrders = cashPendingOrders;
     } else if (_selectedFilter == 'Sedang Diracik') {
       displayedOrders = allOrders
           .where((o) => o.isProcessing || o.isPending)
@@ -714,13 +743,11 @@ class _KasirOrdersTrackingScreenState extends State<KasirOrdersTrackingScreen> {
       displayedOrders = allOrders;
     }
 
-    final waitingCount = orderProvider.waitingValidationOrders.length;
-
     return Scaffold(
       backgroundColor: AppColors.softSand,
       appBar: AppBar(
         title: Text(
-          'LIVE STATUS ANTREAN & VALIDASI',
+          'LIVE STATUS ANTREAN',
           style: GoogleFonts.plusJakartaSans(
             fontWeight: FontWeight.w800,
             fontSize: 15,
@@ -756,12 +783,14 @@ class _KasirOrdersTrackingScreenState extends State<KasirOrdersTrackingScreen> {
               child: Row(
                 children: [
                   _buildFilterChip('Semua (${allOrders.length})', 'Semua'),
-                  const SizedBox(width: 8),
-                  _buildFilterChip(
-                    '⚡ Perlu Validasi ($waitingCount)',
-                    'Perlu Validasi',
-                    hasAlert: waitingCount > 0,
-                  ),
+                  if (cashPendingOrders.isNotEmpty) ...[
+                    const SizedBox(width: 8),
+                    _buildFilterChip(
+                      'Bayar Tunai (${cashPendingOrders.length})',
+                      'Bayar Tunai',
+                      hasAlert: true,
+                    ),
+                  ],
                   const SizedBox(width: 8),
                   _buildFilterChip(
                     'Sedang Diracik (${orderProvider.newKitchenOrders.length + orderProvider.inProgressKitchenOrders.length})',

@@ -569,11 +569,44 @@ class SupabaseService {
 
   Future<void> upsertProfileResilient(Map<String, dynamic> profileMap) async {
     if (!isConnected) return;
-    await _upsertResilient(
-      table: 'profiles',
-      payload: profileMap,
-      logTag: 'upsertProfile (${profileMap['id']})',
-    );
+    final rawRole = profileMap['role']?.toString().toLowerCase().trim() ?? '';
+    final isCustomerRole =
+        rawRole == 'user' || rawRole == 'customer' || rawRole == 'pelanggan';
+
+    final roleCandidates = isCustomerRole
+        ? <String>[
+            rawRole,
+            if (rawRole != 'customer') 'customer',
+            if (rawRole != 'user') 'user',
+            if (rawRole != 'pelanggan') 'pelanggan',
+          ]
+        : <String>[rawRole];
+
+    for (int i = 0; i < roleCandidates.length; i++) {
+      final candidateMap = Map<String, dynamic>.from(profileMap)
+        ..['role'] = roleCandidates[i];
+      try {
+        await _upsertResilient(
+          table: 'profiles',
+          payload: candidateMap,
+          logTag: 'upsertProfile (${profileMap['id']}, role=${roleCandidates[i]})',
+        );
+        return;
+      } catch (e) {
+        final msg = e.toString().toLowerCase();
+        final isRoleConstraintError =
+            (e is PostgrestException &&
+                (e.code == '23514' || e.code == '22P02')) ||
+            msg.contains('profiles_role_check');
+        if (isRoleConstraintError && i + 1 < roleCandidates.length) {
+          debugPrint(
+            'upsertProfileResilient: role "${roleCandidates[i]}" ditolak constraint, mencoba "${roleCandidates[i + 1]}"...',
+          );
+          continue;
+        }
+        rethrow;
+      }
+    }
   }
 
   String _formatSupabaseError(Object error) {
@@ -1782,6 +1815,68 @@ class SupabaseService {
     }
   }
 
+  Future<void> _upsertOrderRowResilient({
+    required Map<String, dynamic> payload,
+    required OrderModel order,
+    required String logTag,
+  }) async {
+    var working = Map<String, dynamic>.from(payload);
+    for (int attempt = 0; attempt < 6; attempt++) {
+      try {
+        await _upsertResilient(
+          table: 'orders',
+          payload: working,
+          logTag: '$logTag#${attempt + 1}',
+        );
+        return;
+      } catch (err) {
+        final msg = err.toString().toLowerCase();
+        final isCustomerFkErr =
+            (err is PostgrestException && err.code == '23503') ||
+            (msg.contains('foreign key') && msg.contains('customer_id'));
+        if (isCustomerFkErr && working['customer_id'] != null) {
+          debugPrint(
+            'Notice: $logTag customer_id FK failed (profile belum ada), retrying with customer_id=null',
+          );
+          working = Map<String, dynamic>.from(working)..['customer_id'] = null;
+          continue;
+        }
+
+        final isDuplicateInvoice =
+            (err is PostgrestException && err.code == '23505') &&
+            (msg.contains('invoice_number') || msg.contains('order_number'));
+        if (isDuplicateInvoice && attempt < 5) {
+          final now = DateTime.now();
+          final dateCode =
+              '${now.year}${now.month.toString().padLeft(2, '0')}${now.day.toString().padLeft(2, '0')}';
+          final nextQueue = (order.queueNumber ?? 1) + attempt + 1;
+          final nextInvoice =
+              'INV/$dateCode/${nextQueue.toString().padLeft(4, '0')}';
+          debugPrint(
+            'Notice: $logTag duplicate invoice_number detected, retrying with $nextInvoice (queue #$nextQueue)',
+          );
+          working = Map<String, dynamic>.from(working);
+          if (working.containsKey('invoice_number')) {
+            working['invoice_number'] = nextInvoice;
+          }
+          if (working.containsKey('order_number')) {
+            working['order_number'] = nextInvoice;
+          }
+          if (working.containsKey('queue_number')) {
+            working['queue_number'] = nextQueue;
+          }
+          await _syncStore.upsertOrder(
+            order.copyWith(invoiceNumber: nextInvoice, queueNumber: nextQueue),
+            isSynced: 0,
+          );
+          continue;
+        }
+
+        rethrow;
+      }
+    }
+  }
+
   Future<void> _pushOrderToSupabase(
     OrderModel order,
     PaymentModel? payment,
@@ -1821,9 +1916,9 @@ class SupabaseService {
           code: 'PGRST204',
         );
       }
-      await _upsertResilient(
-        table: 'orders',
+      await _upsertOrderRowResilient(
         payload: orderData,
+        order: order,
         logTag: 'pushOrder (${order.id})',
       );
       if (mappedItemsData.isNotEmpty) {
@@ -1879,9 +1974,9 @@ class SupabaseService {
           )
           .toList();
 
-      await _upsertResilient(
-        table: 'orders',
+      await _upsertOrderRowResilient(
         payload: liveOrderData,
+        order: order,
         logTag: 'pushOrder-legacy (${order.id})',
       );
       if (liveItemsData.isNotEmpty) {
@@ -2088,6 +2183,43 @@ class SupabaseService {
           }
         }
 
+        final cleanProfileEmail =
+            (AuthService.instance.currentProfile?.email ??
+                    _client?.auth.currentUser?.email ??
+                    '')
+                .trim()
+                .toLowerCase();
+        if (cleanProfileEmail.contains('@') &&
+            !cleanProfileEmail.endsWith('@coffi.com')) {
+          try {
+            dynamic emailOrdersData;
+            try {
+              emailOrdersData = await client
+                  .from('orders')
+                  .select('*, order_items(*)')
+                  .eq('customer_email', cleanProfileEmail)
+                  .order('created_at', ascending: false)
+                  .limit(100);
+            } catch (_) {
+              emailOrdersData = await client
+                  .from('orders')
+                  .select()
+                  .eq('customer_email', cleanProfileEmail)
+                  .order('created_at', ascending: false)
+                  .limit(100);
+            }
+            for (final raw in (emailOrdersData as List)) {
+              final row = Map<String, dynamic>.from(raw as Map);
+              final rid = row['id']?.toString();
+              if (rid != null && rid.isNotEmpty && seenOrderIds.add(rid)) {
+                orderRows.add(row);
+              }
+            }
+          } catch (emailPullErr) {
+            debugPrint('Notice: email-scoped orders pull skipped: $emailPullErr');
+          }
+        }
+
         final cleanFilterName = (filterCustomerName ?? '')
             .replaceAll(
               RegExp(r'\s*\((Pelanggan|Guest)\)\s*', caseSensitive: false),
@@ -2277,7 +2409,7 @@ class SupabaseService {
 
         final List<OrderModel> remoteOrders = orderRows.map((o) {
           final oid = o['id']?.toString() ?? '';
-          return OrderModel.fromMap(
+          final order = OrderModel.fromMap(
             o,
             items: itemsByOrderId[oid],
             paymentMethod: paymentByOrderId[oid],
@@ -2286,6 +2418,10 @@ class SupabaseService {
             paymentReference: paymentRefByOrderId[oid],
             paidAt: paidAtByOrderId[oid],
           );
+          if (order.isPaymentPaid && order.isWaitingValidation) {
+            return order.copyWith(status: OrderStatuses.pending);
+          }
+          return order;
         }).toList();
 
         return await _reconcilePulledOrders(remoteOrders);
@@ -2297,6 +2433,95 @@ class SupabaseService {
     final offlineList = _collectMergedLocalOrders();
     _ordersStreamController.add(offlineList);
     return offlineList;
+  }
+
+  /// Allocates a strictly sequential daily queue number (#01, #02, #03...)
+  /// that automatically resets back to #01 every day (WIB / Asia/Jakarta).
+  Future<({int queueNumber, String invoiceNumber})>
+  _allocateDailyQueueAndInvoice(DateTime now) async {
+    final localDateCode =
+        '${now.year}${now.month.toString().padLeft(2, '0')}${now.day.toString().padLeft(2, '0')}';
+
+    if (isConnected) {
+      // 1. Prefer atomic PostgreSQL SECURITY DEFINER RPC (resets daily at 00:00 WIB)
+      try {
+        final rpcRes = await client
+            .rpc('next_daily_queue_number')
+            .timeout(const Duration(seconds: 5));
+        final row = rpcRes is List && rpcRes.isNotEmpty
+            ? Map<String, dynamic>.from(rpcRes.first as Map)
+            : (rpcRes is Map ? Map<String, dynamic>.from(rpcRes) : null);
+        final q = (row?['queue_number'] as num?)?.toInt();
+        final dc = row?['date_code']?.toString() ?? localDateCode;
+        if (q != null && q > 0) {
+          return (
+            queueNumber: q,
+            invoiceNumber: 'INV/$dc/${q.toString().padLeft(4, '0')}',
+          );
+        }
+      } catch (_) {}
+
+      // 2. Fallback via Edge Function (service role counts all orders created today in WIB)
+      try {
+        final fnRes = await client.functions
+            .invoke(
+              'create-midtrans-payment',
+              body: {'action': 'next_daily_queue'},
+            )
+            .timeout(const Duration(seconds: 6));
+        if (fnRes.status < 400 && fnRes.data is Map) {
+          final data = Map<String, dynamic>.from(fnRes.data as Map);
+          final q = (data['queue_number'] as num?)?.toInt();
+          final inv = data['invoice_number']?.toString();
+          if (q != null && q > 0) {
+            return (
+              queueNumber: q,
+              invoiceNumber:
+                  (inv != null && inv.isNotEmpty)
+                  ? inv
+                  : 'INV/$localDateCode/${q.toString().padLeft(4, '0')}',
+            );
+          }
+        }
+      } catch (e) {
+        debugPrint('Notice: next_daily_queue Edge Function fallback skipped: $e');
+      }
+    }
+
+    // 3. Offline / local daily counter fallback (counts ONLY today's orders, resets daily to 1)
+    int maxSeqToday = 0;
+    int todayCount = 0;
+    final todayPrefix = 'INV/$localDateCode/';
+    final seenIds = <String>{};
+    for (final existing in [
+      ..._syncStore.getCachedOrders(),
+      ..._localFallbackOrders,
+    ]) {
+      if (!seenIds.add(existing.id)) continue;
+      final createdLocal = existing.createdAt.toLocal();
+      final isToday =
+          createdLocal.year == now.year &&
+          createdLocal.month == now.month &&
+          createdLocal.day == now.day;
+      if (isToday || existing.invoiceNumber.startsWith(todayPrefix)) {
+        todayCount++;
+        if (existing.queueNumber != null && existing.queueNumber! > maxSeqToday) {
+          maxSeqToday = existing.queueNumber!;
+        } else if (existing.invoiceNumber.startsWith(todayPrefix)) {
+          final tail = int.tryParse(
+            existing.invoiceNumber.substring(todayPrefix.length),
+          );
+          if (tail != null && tail < 5000 && tail > maxSeqToday) {
+            maxSeqToday = tail;
+          }
+        }
+      }
+    }
+    final nextSeq = (maxSeqToday > todayCount ? maxSeqToday : todayCount) + 1;
+    return (
+      queueNumber: nextSeq,
+      invoiceNumber: 'INV/$localDateCode/${nextSeq.toString().padLeft(4, '0')}',
+    );
   }
 
   Future<OrderModel?> createOrder({
@@ -2322,11 +2547,9 @@ class SupabaseService {
   }) async {
     final orderId = const Uuid().v4();
     final now = DateTime.now();
-    final dateCode =
-        "${now.year}${now.month.toString().padLeft(2, '0')}${now.day.toString().padLeft(2, '0')}";
-    final count =
-        _syncStore.getCachedOrders().length + _localFallbackOrders.length + 1;
-    final invoiceNumber = "INV/$dateCode/${count.toString().padLeft(4, '0')}";
+    final allocated = await _allocateDailyQueueAndInvoice(now);
+    final int allocatedQueueNumber = allocated.queueNumber;
+    final String invoiceNumber = allocated.invoiceNumber;
 
     double subtotal = 0.0;
     double totalHpp = 0.0;
@@ -2396,6 +2619,7 @@ class SupabaseService {
       orderType: orderType,
       tableId: tableId,
       tableNumber: tableNumber,
+      queueNumber: allocatedQueueNumber,
       customerId: effectiveCustomerId,
       customerName: customerName,
       customerEmail: effectiveCustomerEmail,

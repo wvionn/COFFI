@@ -192,7 +192,12 @@ class _KasirMainScreenState extends State<KasirMainScreen> {
     final orderProvider = context.watch<OrderProvider>();
 
     final activeOrdersCount = orderProvider.orders
-        .where((o) => !o.isCancelled && !o.isCompleted)
+        .where(
+          (o) =>
+              !o.isCancelled &&
+              !o.isCompleted &&
+              (!o.isWaitingValidation || o.isCashPayment),
+        )
         .length;
 
     final activeCategories = menu.categories

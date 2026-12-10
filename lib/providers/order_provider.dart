@@ -182,16 +182,21 @@ class OrderProvider extends ChangeNotifier {
     }
   }
 
-  /// Marks a digital order's payment as `paid` locally while keeping
-  /// `status = menunggu_validasi` until Kasir explicitly validates it.
+  /// Optimistically promotes a paid digital order from `menunggu_validasi`
+  /// directly to `pending` (Kitchen queue) without requiring Kasir validation.
   void markOrderPaidLocally(String orderId) {
     final idx = _orders.indexWhere((o) => o.id == orderId);
     if (idx == -1) return;
-    _orders[idx] = _orders[idx].copyWith(
+    final updated = _orders[idx].copyWith(
+      status: _orders[idx].isWaitingValidation
+          ? OrderStatuses.pending
+          : _orders[idx].status,
       paymentStatus: 'paid',
       paidAt: _orders[idx].paidAt ?? DateTime.now(),
       updatedAt: DateTime.now(),
     );
+    _orders[idx] = updated;
+    unawaited(LocalSyncStore.instance.upsertOrder(updated, isSynced: 1));
     notifyListeners();
   }
 
@@ -319,12 +324,23 @@ class OrderProvider extends ChangeNotifier {
         normalizedProfileName == 'tamu' ||
         normalizedProfileName == 'guest';
 
+    final normalizedProfileEmail = (customerEmail ?? '').trim().toLowerCase();
+    final isUsableProfileEmail =
+        normalizedProfileEmail.contains('@') &&
+        !normalizedProfileEmail.endsWith('@coffi.com');
+
     return _orders.where((o) {
       if (_sessionCustomerOrderIds.contains(o.id)) return true;
       if (customerId != null &&
           customerId.isNotEmpty &&
           o.customerId == customerId) {
         return true;
+      }
+      if (isUsableProfileEmail) {
+        final orderEmail = (o.customerEmail ?? '').trim().toLowerCase();
+        if (orderEmail.isNotEmpty && orderEmail == normalizedProfileEmail) {
+          return true;
+        }
       }
       if (LocalSyncStore.instance.isOrderOwnedBy(
         o.id,

@@ -135,8 +135,9 @@ class AuthService {
 
     if (sb.isConnected) {
       try {
+        final cleanEmail = email.trim().toLowerCase();
         final res = await sb.client.auth.signUp(
-          email: email,
+          email: cleanEmail,
           password: password,
           data: {'full_name': name, 'role': 'user'},
         );
@@ -145,14 +146,46 @@ class AuthService {
             id: res.user!.id,
             fullName: name,
             role: 'user',
-            email: email,
+            email: cleanEmail,
             isActive: true,
           );
-          await sb.upsertProfileResilient(newProfile.toMap());
+          try {
+            await sb.upsertProfileResilient(newProfile.toMap());
+          } catch (profileErr) {
+            final errStr = profileErr.toString().toLowerCase();
+            if (errStr.contains('profiles_role_check') ||
+                (profileErr is PostgrestException &&
+                    (profileErr.code == '23514' ||
+                        profileErr.code == '42501'))) {
+              // Auth user already created with user_metadata.role = 'user';
+              // do not block customer signup if legacy profiles_role_check rejects customer roles.
+              debugPrint(
+                'Notice: profile upsert skipped due to profiles constraint/RLS: $profileErr',
+              );
+            } else {
+              rethrow;
+            }
+          }
           _setCurrentProfile(newProfile);
           await sb.refreshRealtimeSubscriptions();
           return _currentProfile;
         }
+      } on AuthException catch (e) {
+        debugPrint('Auth signUpWithEmail AuthException: ${e.message}');
+        final lower = e.message.toLowerCase();
+        if (lower.contains('already registered') ||
+            lower.contains('already exists')) {
+          throw Exception(
+            'Email ini sudah terdaftar. Silakan masuk (Login) menggunakan akun tersebut.',
+          );
+        }
+        if (lower.contains('at least 6')) {
+          throw Exception('Password minimal 6 karakter.');
+        }
+        if (lower.contains('invalid') && lower.contains('email')) {
+          throw Exception('Format alamat email tidak valid.');
+        }
+        throw Exception(e.message);
       } catch (e) {
         debugPrint('Auth signUpWithEmail error: $e');
         rethrow;

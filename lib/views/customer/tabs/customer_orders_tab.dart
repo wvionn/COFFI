@@ -304,51 +304,39 @@ class _CustomerOrdersTabState extends State<CustomerOrdersTab> {
             ],
           ),
 
-          if (order.isWaitingValidation) ...[
+          if (order.isWaitingValidation && !order.isPaymentPaid) ...[
             const SizedBox(height: 10),
             Container(
               width: double.infinity,
               padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
               decoration: BoxDecoration(
-                color: order.isPaymentPaid
-                    ? const Color(0xFFECFDF5)
-                    : const Color(0xFFFFFBEB),
+                color: const Color(0xFFFFFBEB),
                 borderRadius: BorderRadius.circular(12),
                 border: Border.all(
-                  color: order.isPaymentPaid
-                      ? const Color(0xFFA7F3D0)
-                      : const Color(0xFFFDE68A),
+                  color: const Color(0xFFFDE68A),
                 ),
               ),
               child: Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Icon(
-                    order.isPaymentPaid
-                        ? Icons.verified_user_rounded
-                        : (order.isCashPayment
-                              ? Icons.payments_outlined
-                              : Icons.info_outline_rounded),
+                    order.isCashPayment
+                        ? Icons.payments_outlined
+                        : Icons.info_outline_rounded,
                     size: 17,
-                    color: order.isPaymentPaid
-                        ? const Color(0xFF065F46)
-                        : const Color(0xFF92400E),
+                    color: const Color(0xFF92400E),
                   ),
                   const SizedBox(width: 8),
                   Expanded(
                     child: Text(
-                      order.isPaymentPaid
-                          ? 'Pembayaran sudah diterima. Menunggu validasi kasir sebelum pesanan diproses dapur.'
-                          : (order.isCashPayment
-                                ? 'Silakan bayar tunai di kasir agar pesanan divalidasi dan segera diproses.'
-                                : 'Selesaikan pembayaran agar kasir dapat memvalidasi dan memproses pesanan kamu.'),
+                      order.isCashPayment
+                          ? 'Silakan bayar tunai di kasir agar pesanan segera diproses dapur.'
+                          : 'Selesaikan pembayaran agar pesanan otomatis langsung diproses dapur.',
                       style: GoogleFonts.plusJakartaSans(
                         fontSize: 11.5,
                         height: 1.4,
                         fontWeight: FontWeight.w700,
-                        color: order.isPaymentPaid
-                            ? const Color(0xFF065F46)
-                            : const Color(0xFF92400E),
+                        color: const Color(0xFF92400E),
                       ),
                     ),
                   ),
@@ -607,11 +595,29 @@ class _CustomerOrdersTabState extends State<CustomerOrdersTab> {
       return;
     }
 
+    final existingMidtransId = payRow?['midtrans_order_id']?.toString() ??
+        payRow?['reference_number']?.toString();
+    if (existingMidtransId != null && existingMidtransId.isNotEmpty) {
+      final liveCheck = await MidtransPaymentService.instance.checkStatus(
+        orderId: order.id,
+        midtransOrderId: existingMidtransId,
+        customerEmail: order.customerEmail,
+      );
+      if (!context.mounted) return;
+      if (liveCheck.isPaid) {
+        context.read<OrderProvider>().markOrderPaidLocally(order.id);
+        context.read<OrderProvider>().refreshOrders();
+        await _handleOpenReceipt(
+          context,
+          order.copyWith(status: OrderStatuses.pending, paymentStatus: 'paid'),
+        );
+        return;
+      }
+    }
+
     final existingQr = payRow?['qr_string']?.toString();
     final existingQrUrl = payRow?['qr_url']?.toString();
     final existingVa = payRow?['va_number']?.toString();
-    final existingMidtransId = payRow?['midtrans_order_id']?.toString() ??
-        payRow?['reference_number']?.toString();
     final expiresAt = payRow?['expires_at'] != null
         ? DateTime.tryParse(payRow!['expires_at'].toString())?.toLocal()
         : null;
@@ -697,9 +703,9 @@ class _CustomerOrdersTabState extends State<CustomerOrdersTab> {
       case OrderStatuses.waitingValidation:
         if (order.isPaymentPaid) {
           return const _OrderStatusBadge(
-            label: 'Menunggu Validasi Kasir',
-            color: Color(0xFF047857),
-            icon: Icons.verified_user_outlined,
+            label: 'Diterima • Antre Dapur',
+            color: AppColors.figmaCoffee,
+            icon: Icons.receipt_long_rounded,
           );
         }
         return const _OrderStatusBadge(

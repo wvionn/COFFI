@@ -62,7 +62,7 @@ class _CustomerPaymentSheetState extends State<CustomerPaymentSheet>
   late TextEditingController _notesController;
 
   bool _isSubmitting = false;
-  bool _isSimulatingPayment = false;
+  bool _isCheckingStatus = false;
   bool _isScanningVisual = false;
   bool _isWaitingCashierValidation = false;
   bool _isVerifiedCelebration = false;
@@ -80,7 +80,6 @@ class _CustomerPaymentSheetState extends State<CustomerPaymentSheet>
   RealtimeChannel? _paymentChannel;
   Timer? _countdownTimer;
   Timer? _pollTimer;
-  int _pollTick = 0;
   Duration _remaining = const Duration(minutes: 15);
 
   bool get _isChargeExpired =>
@@ -99,6 +98,34 @@ class _CustomerPaymentSheetState extends State<CustomerPaymentSheet>
         .trim();
   }
 
+  static bool _isUsableCustomerEmail(String? raw) {
+    final clean = (raw ?? '').trim().toLowerCase();
+    return clean.contains('@') && !clean.endsWith('@coffi.com');
+  }
+
+  String _resolveRegisteredCustomerEmail() {
+    final typed = _emailController.text.trim();
+    if (_isUsableCustomerEmail(typed)) return typed;
+
+    final orderEmail = (_activeOrder?.customerEmail ??
+            widget.existingOrder?.customerEmail ??
+            '')
+        .trim();
+    if (_isUsableCustomerEmail(orderEmail)) return orderEmail;
+
+    final profileEmail =
+        (context.read<AuthProvider>().currentProfile?.email ?? '').trim();
+    if (_isUsableCustomerEmail(profileEmail)) return profileEmail;
+
+    if (SupabaseService.instance.isConnected) {
+      final authEmail =
+          (SupabaseService.instance.client.auth.currentUser?.email ?? '')
+              .trim();
+      if (_isUsableCustomerEmail(authEmail)) return authEmail;
+    }
+    return '';
+  }
+
   @override
   void initState() {
     super.initState();
@@ -109,14 +136,17 @@ class _CustomerPaymentSheetState extends State<CustomerPaymentSheet>
     final auth = context.read<AuthProvider>();
     final cart = context.read<CartProvider>();
     final fallbackName = _sanitizeDefaultName(auth.currentProfile?.fullName);
-    final rawEmail = (auth.currentProfile?.email ?? '').trim();
-    final initialEmail =
-        rawEmail.toLowerCase().endsWith('@coffi.com') ? '' : rawEmail;
+    final rawProfileEmail = (auth.currentProfile?.email ?? '').trim();
+    final rawAuthEmail = SupabaseService.instance.isConnected
+        ? (SupabaseService.instance.client.auth.currentUser?.email ?? '').trim()
+        : '';
+    final initialEmail = _isUsableCustomerEmail(rawProfileEmail)
+        ? rawProfileEmail
+        : (_isUsableCustomerEmail(rawAuthEmail) ? rawAuthEmail : '');
     final existingOrderEmail = (widget.existingOrder?.customerEmail ?? '').trim();
-    final resolvedExistingEmail =
-        existingOrderEmail.toLowerCase().endsWith('@coffi.com')
-            ? ''
-            : existingOrderEmail;
+    final resolvedExistingEmail = _isUsableCustomerEmail(existingOrderEmail)
+        ? existingOrderEmail
+        : '';
 
     _nameController = TextEditingController(
       text: widget.existingOrder?.customerName ??
@@ -166,7 +196,6 @@ class _CustomerPaymentSheetState extends State<CustomerPaymentSheet>
 
   void _startLiveTracking(OrderModel order, MidtransChargeResult charge) {
     _stopTimersAndRealtime();
-    _pollTick = 0;
     _isScanningVisual = false;
     _isVerifiedCelebration = false;
     _scanStatusText = charge.hasVa
@@ -212,15 +241,16 @@ class _CustomerPaymentSheetState extends State<CustomerPaymentSheet>
     _paymentChannel = MidtransPaymentService.instance.subscribeToPayment(
       order.id,
       onPaymentUpdated: (record) {
-        if (_paymentCompleted || _isSimulatingPayment) {
+        if (_paymentCompleted) {
           return;
         }
         final status =
             record['payment_status']?.toString().toLowerCase() ?? '';
         final emailedAt = record['invoice_emailed_at'];
         if (status == 'paid') {
-          _onPaymentReceivedWaitingCashier(
+          _onMidtransPaymentSettled(
             order,
+            charge,
             alreadyEmailedByWebhook: emailedAt != null,
           );
         } else if (status == 'failed') {
@@ -235,23 +265,38 @@ class _CustomerPaymentSheetState extends State<CustomerPaymentSheet>
       },
     );
 
-    // 2. Fast DB poll every 3s (bulletproof backup for camera scan & Kasir validation) + Midtrans API check every 9s
+    // 2. Fast poll every 3s: checks DB + Midtrans Core API directly (non-overlapping)
     _pollTimer = Timer.periodic(const Duration(seconds: 3), (_) async {
-      if (!mounted || _paymentCompleted || _isSimulatingPayment) {
-        return;
-      }
-      _pollTick++;
+      await _pollPaymentAndOrderStatus(order, charge);
+    });
+  }
 
+  Future<void> _pollPaymentAndOrderStatus(
+    OrderModel order,
+    MidtransChargeResult charge, {
+    bool isManual = false,
+  }) async {
+    if (!mounted || _paymentCompleted || _isCheckingStatus) {
+      return;
+    }
+    _isCheckingStatus = true;
+    if (isManual && mounted) {
+      setState(() {});
+    }
+    try {
       // Lightweight direct check on Supabase `payments` row
-      final row =
-          await MidtransPaymentService.instance.fetchPaymentRow(order.id);
-      if (!mounted || _paymentCompleted || _isSimulatingPayment) return;
+      final row = await MidtransPaymentService.instance.fetchPaymentRow(
+        order.id,
+      );
+      if (!mounted || _paymentCompleted) return;
       final dbStatus = row?['payment_status']?.toString().toLowerCase() ?? '';
-      if (dbStatus == 'paid' && !_isWaitingCashierValidation) {
-        _onPaymentReceivedWaitingCashier(
+      if (dbStatus == 'paid') {
+        await _onMidtransPaymentSettled(
           order,
+          charge,
           alreadyEmailedByWebhook: row?['invoice_emailed_at'] != null,
         );
+        return;
       } else if (dbStatus == 'failed') {
         _stopTimersAndRealtime();
         setState(() {
@@ -269,7 +314,7 @@ class _CustomerPaymentSheetState extends State<CustomerPaymentSheet>
             .select('status')
             .eq('id', order.id)
             .limit(1);
-        if (!mounted || _paymentCompleted || _isSimulatingPayment) return;
+        if (!mounted || _paymentCompleted) return;
         if (orderCheck.isNotEmpty) {
           final liveOrderStatus = OrderStatuses.normalize(
             orderCheck.first['status']?.toString(),
@@ -297,22 +342,22 @@ class _CustomerPaymentSheetState extends State<CustomerPaymentSheet>
         }
       } catch (_) {}
 
-      // Every 3rd tick (~9s), reconcile live Midtrans Core API status while payment is still pending
-      if (!_isWaitingCashierValidation &&
-          _pollTick % 3 == 0 &&
-          charge.midtransOrderId != null) {
+      // Reconcile live Midtrans Core API status directly while payment is still pending
+      if (charge.midtransOrderId != null) {
         final status = await MidtransPaymentService.instance.checkStatus(
           orderId: order.id,
           midtransOrderId: charge.midtransOrderId!,
-          customerEmail: _emailController.text.trim(),
+          customerEmail: _resolveRegisteredCustomerEmail(),
         );
-        if (!mounted || _paymentCompleted || _isSimulatingPayment) return;
+        if (!mounted || _paymentCompleted) return;
         if (status.isPaid) {
-          _onPaymentReceivedWaitingCashier(
+          await _onMidtransPaymentSettled(
             order,
+            charge,
             alreadyEmailedByWebhook: status.emailSent,
             emailMessage: status.emailMessage,
           );
+          return;
         } else if (status.isFailed) {
           _stopTimersAndRealtime();
           setState(() {
@@ -320,32 +365,25 @@ class _CustomerPaymentSheetState extends State<CustomerPaymentSheet>
             _chargeError =
                 'Transaksi Midtrans kedaluwarsa atau dibatalkan. Silakan buat ulang.';
           });
+        } else if (isManual && mounted) {
+          ScaffoldMessenger.of(context)
+            ..hideCurrentSnackBar()
+            ..showSnackBar(
+              const SnackBar(
+                content: Text(
+                  'Pembayaran belum terdeteksi lunas di Midtrans. Coba lagi sebentar.',
+                ),
+                backgroundColor: AppColors.figmaCoffee,
+                duration: Duration(seconds: 3),
+              ),
+            );
         }
       }
-    });
-  }
-
-  void _onPaymentReceivedWaitingCashier(
-    OrderModel order, {
-    bool alreadyEmailedByWebhook = false,
-    String? emailMessage,
-  }) {
-    if (!mounted || _paymentCompleted) return;
-    _countdownTimer?.cancel();
-    _countdownTimer = null;
-    if (alreadyEmailedByWebhook) _alreadyEmailedByWebhook = true;
-    if (emailMessage != null && emailMessage.isNotEmpty) {
-      _webhookEmailMessage = emailMessage;
-    }
-    if (!_isWaitingCashierValidation) {
-      setState(() {
-        _isScanningVisual = false;
-        _isWaitingCashierValidation = true;
-        _scanStatusText = 'Pembayaran diterima. Menunggu validasi kasir...';
-      });
-      final orderProv = context.read<OrderProvider>();
-      orderProv.markOrderPaidLocally(order.id);
-      unawaited(orderProv.refreshOrders());
+    } finally {
+      _isCheckingStatus = false;
+      if (isManual && mounted) {
+        setState(() {});
+      }
     }
   }
 
@@ -372,13 +410,12 @@ class _CustomerPaymentSheetState extends State<CustomerPaymentSheet>
       _isScanningVisual = false;
       _isWaitingCashierValidation = false;
       _isVerifiedCelebration = true;
-      _scanStatusText = 'Tervalidasi Kasir! Pesanan diproses dapur...';
+      _scanStatusText = 'Pembayaran Lunas! Pesanan langsung diproses dapur...';
     });
     _scanAnimController.stop();
 
-    final email = _emailController.text.trim();
-    final isUsableEmail =
-        email.contains('@') && !email.toLowerCase().endsWith('@coffi.com');
+    final email = _resolveRegisteredCustomerEmail();
+    final isUsableEmail = _isUsableCustomerEmail(email);
     bool emailSent = alreadyEmailedByWebhook;
     String? finalEmailMsg = emailMessage;
 
@@ -413,7 +450,7 @@ class _CustomerPaymentSheetState extends State<CustomerPaymentSheet>
     if (widget.existingOrder == null) {
       cart.clearCart();
     }
-    orderProv.markOrderValidatedLocally(order.id);
+    orderProv.markOrderPaidLocally(order.id);
     unawaited(orderProv.refreshOrders());
 
     final rootNavigator = Navigator.of(context, rootNavigator: true);
@@ -422,9 +459,20 @@ class _CustomerPaymentSheetState extends State<CustomerPaymentSheet>
     Navigator.pop(context); // Close payment sheet
     widget.onOrderSuccess();
 
-    // Immediately show complete digital receipt + PDF Print dialog
+    // Immediately show complete digital receipt dialog
     Future.microtask(() {
       if (!hostContext.mounted) return;
+      if (emailSent && isUsableEmail) {
+        ScaffoldMessenger.of(hostContext)
+          ..hideCurrentSnackBar()
+          ..showSnackBar(
+            SnackBar(
+              content: Text('Receipt otomatis dikirim ke $email'),
+              backgroundColor: AppColors.matchaGreen,
+              duration: const Duration(seconds: 4),
+            ),
+          );
+      }
       CustomerReceiptDialog.show(
         hostContext,
         order: order.copyWith(status: OrderStatuses.pending),
@@ -449,7 +497,7 @@ class _CustomerPaymentSheetState extends State<CustomerPaymentSheet>
       order: order,
       paymentType: _selectedMethod,
       bank: _selectedBank,
-      customerEmail: _emailController.text.trim(),
+      customerEmail: _resolveRegisteredCustomerEmail(),
     );
 
     if (!mounted) return;
@@ -475,16 +523,17 @@ class _CustomerPaymentSheetState extends State<CustomerPaymentSheet>
 
     if (cart.items.isEmpty) return;
 
-    final cleanEmail = _emailController.text.trim();
-    if (cleanEmail.isNotEmpty && !cleanEmail.contains('@')) {
+    final typedEmail = _emailController.text.trim();
+    if (typedEmail.isNotEmpty && !typedEmail.contains('@')) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
-          content: Text('Format email penerima invoice tidak valid.'),
+          content: Text('Format email penerima receipt tidak valid.'),
           backgroundColor: AppColors.berryRed,
         ),
       );
       return;
     }
+    final cleanEmail = _resolveRegisteredCustomerEmail();
 
     setState(() {
       _isSubmitting = true;
@@ -570,18 +619,7 @@ class _CustomerPaymentSheetState extends State<CustomerPaymentSheet>
     }
 
     // Cash at Counter OR Offline/Test Mode
-    bool emailSent = false;
-    String? emailMessage;
-    if (SupabaseService.instance.isConnected && cleanEmail.contains('@')) {
-      final emailRes = await MidtransPaymentService.instance.sendInvoiceEmail(
-        order: order,
-        toEmail: cleanEmail,
-        paymentStatus: 'pending',
-      );
-      emailSent = emailRes.sent;
-      emailMessage = emailRes.message;
-    }
-
+    // Receipt email will be dispatched automatically as LUNAS once Kasir validates the cash payment.
     if (!mounted) return;
     setState(() => _isSubmitting = false);
 
@@ -600,8 +638,7 @@ class _CustomerPaymentSheetState extends State<CustomerPaymentSheet>
           order: order,
           isPaid: false,
           customerEmail: cleanEmail.isNotEmpty ? cleanEmail : order.customerEmail,
-          initialEmailSent: emailSent,
-          initialEmailMessage: emailMessage,
+          initialEmailSent: false,
         );
       });
     }
@@ -1229,8 +1266,8 @@ class _CustomerPaymentSheetState extends State<CustomerPaymentSheet>
                     const SizedBox(height: 10),
                     Text(
                       charge.isSandbox
-                          ? 'Salin Nomor VA di atas lalu bayar lewat simulator.sandbox.midtrans.com (${(charge.bankName ?? _selectedBank).toUpperCase()}) untuk memicu status Settlement.'
-                          : 'Transfer tepat sebesar ${formatRupiah(charge.grossAmount)}. Status akan otomatis Lunas & diteruskan untuk validasi kasir.',
+                          ? 'Salin Nomor VA di atas lalu bayar lewat simulator.sandbox.midtrans.com (${(charge.bankName ?? _selectedBank).toUpperCase()}). Setelah lunas, pesanan langsung diproses dapur.'
+                          : 'Transfer tepat sebesar ${formatRupiah(charge.grossAmount)}. Status akan otomatis Lunas & pesanan langsung diproses dapur.',
                       textAlign: TextAlign.center,
                       style: GoogleFonts.plusJakartaSans(
                         fontSize: 11.5,
@@ -1302,8 +1339,8 @@ class _CustomerPaymentSheetState extends State<CustomerPaymentSheet>
                     const SizedBox(height: 6),
                     Text(
                       charge.isSandbox
-                          ? 'Kode QR di atas adalah QRIS resmi Midtrans Sandbox (EMVCo). Validasi pembayaran lewat Simulator Resmi Midtrans atau validasi Kasir.'
-                          : 'Scan QRIS di atas dengan GoPay, OVO, Dana, ShopeePay, atau Mobile Banking. Struk & email invoice terbuka otomatis setelah lunas.',
+                          ? 'Kode QR di atas adalah QRIS resmi Midtrans Sandbox (EMVCo). Setelah dibayar di Simulator Midtrans, pesanan otomatis langsung diproses dapur.'
+                          : 'Scan QRIS di atas dengan GoPay, OVO, Dana, ShopeePay, atau Mobile Banking. Struk & pesanan otomatis langsung diproses dapur setelah lunas.',
                       textAlign: TextAlign.center,
                       style: GoogleFonts.plusJakartaSans(
                         fontSize: 11.5,
@@ -1881,7 +1918,50 @@ class _CustomerPaymentSheetState extends State<CustomerPaymentSheet>
                   ),
                 ),
               )
-            else if (_activeCharge != null && _chargeError == null)
+            else if (_activeCharge != null && _chargeError == null) ...[
+              if (!isSettled && _activeOrder != null) ...[
+                SizedBox(
+                  width: double.infinity,
+                  height: 46,
+                  child: ElevatedButton.icon(
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: AppColors.figmaCoffee,
+                      foregroundColor: Colors.white,
+                      elevation: 0,
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(14),
+                      ),
+                    ),
+                    onPressed: _isCheckingStatus
+                        ? null
+                        : () => _pollPaymentAndOrderStatus(
+                            _activeOrder!,
+                            _activeCharge!,
+                            isManual: true,
+                          ),
+                    icon: _isCheckingStatus
+                        ? const SizedBox(
+                            width: 16,
+                            height: 16,
+                            child: CircularProgressIndicator(
+                              strokeWidth: 2,
+                              color: Colors.white,
+                            ),
+                          )
+                        : const Icon(Icons.sync_rounded, size: 18),
+                    label: Text(
+                      _isCheckingStatus
+                          ? 'Mengecek Status Pembayaran...'
+                          : 'Saya Sudah Bayar • Cek Status',
+                      style: GoogleFonts.plusJakartaSans(
+                        fontSize: 13.5,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 8),
+              ],
               AnimatedContainer(
                 duration: const Duration(milliseconds: 220),
                 width: double.infinity,
@@ -1962,6 +2042,7 @@ class _CustomerPaymentSheetState extends State<CustomerPaymentSheet>
                   ],
                 ),
               ),
+            ],
             if (_chargeError != null)
               SizedBox(
                 width: double.infinity,

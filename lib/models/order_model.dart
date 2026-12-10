@@ -293,6 +293,7 @@ class OrderModel {
       'order_type': orderType,
       'table_id': tableId,
       'table_number': tableNumber,
+      if (queueNumber != null && queueNumber! > 0) 'queue_number': queueNumber,
       'customer_id': customerId,
       'customer_name': customerName,
       if (customerEmail != null && customerEmail!.trim().isNotEmpty)
