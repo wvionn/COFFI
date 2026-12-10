@@ -236,11 +236,7 @@ class SupabaseService {
     if (sbClient == null) return false;
 
     try {
-      await sbClient
-          .from('products')
-          .select('id')
-          .limit(1)
-          .timeout(timeout);
+      await sbClient.from('products').select('id').limit(1).timeout(timeout);
     } catch (e) {
       if (_isOfflineNetworkError(e)) {
         debugPrint('Supabase ensureConnected probe offline: $e');
@@ -766,7 +762,8 @@ class SupabaseService {
     try {
       await _syncStore.ensureLoaded();
       if (!isConnected) {
-        if (reportOfflineAsError && _syncStore.statusNotifier.value.hasPending) {
+        if (reportOfflineAsError &&
+            _syncStore.statusNotifier.value.hasPending) {
           _syncStore.setSyncState(
             isSyncing: false,
             lastError: 'Perangkat offline — hubungkan internet lalu Coba Lagi.',
@@ -920,7 +917,8 @@ class SupabaseService {
         }
       }
 
-      if (!networkAborted && await StoreSettingsService.instance.syncIfPending()) {
+      if (!networkAborted &&
+          await StoreSettingsService.instance.syncIfPending()) {
         pushedCount++;
       }
 
@@ -957,7 +955,8 @@ class SupabaseService {
       }
       return pushedCount;
     } catch (e) {
-      if (!networkAborted && await StoreSettingsService.instance.syncIfPending()) {
+      if (!networkAborted &&
+          await StoreSettingsService.instance.syncIfPending()) {
         pushedCount++;
       }
 
@@ -1985,26 +1984,11 @@ class SupabaseService {
       orderData['cashier_id'] = null;
     }
 
-    String? resolveProductUuid(String? rawId, String? name) {
-      if (_isValidUuid(rawId)) return rawId;
-      if (name == null || name.trim().isEmpty) return null;
-      final clean = name.trim().toLowerCase();
-      for (final p in _syncStore.getCachedProducts()) {
-        if (_isValidUuid(p.id) && p.name.trim().toLowerCase() == clean) {
-          return p.id;
-        }
-      }
-      for (final p in _demoProducts) {
-        if (_isValidUuid(p.id) && p.name.trim().toLowerCase() == clean) {
-          return p.id;
-        }
-      }
-      return null;
-    }
-
     final mappedItemsData = order.items.map((e) {
       final itemMap = Map<String, dynamic>.from(e.toMap());
-      itemMap['product_id'] = resolveProductUuid(e.productId, e.productName);
+      if (!_isValidUuid(itemMap['product_id'])) {
+        itemMap['product_id'] = null;
+      }
       return itemMap;
     }).toList();
 
@@ -2104,7 +2088,7 @@ class SupabaseService {
             (e) => {
               'id': e.id,
               'order_id': order.id,
-              'product_id': resolveProductUuid(e.productId, e.productName),
+              'product_id': _isValidUuid(e.productId) ? e.productId : null,
               'product_name': e.productName,
               'quantity': e.quantity,
               'unit_price': e.unitPrice,
@@ -2637,9 +2621,9 @@ class SupabaseService {
           "📍 [DELIVERY] Alamat: $deliveryAddress | HP: ${customerPhone ?? '-'}${generalNotes != null && generalNotes.isNotEmpty ? ' | Catatan: $generalNotes' : ''}";
     }
 
-    final isWalkInPosOrder =
-        cashierId != null && cashierId.trim().isNotEmpty;
-    final resolvedRemoteUid = isWalkInPosOrder && (customerId == null || customerId.trim().isEmpty)
+    final isWalkInPosOrder = cashierId != null && cashierId.trim().isNotEmpty;
+    final resolvedRemoteUid =
+        isWalkInPosOrder && (customerId == null || customerId.trim().isEmpty)
         ? null
         : await _resolveRemoteCustomerUuid(
             explicitCustomerId: customerId,
