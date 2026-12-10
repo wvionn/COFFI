@@ -3914,11 +3914,7 @@ void main() {
 }
 
 class _MockGoogleAuthProvider extends AuthProvider {
-  _MockGoogleAuthProvider({
-    required this.result,
-    this.profile,
-    this.error,
-  });
+  _MockGoogleAuthProvider({required this.result, this.profile, this.error});
 
   final bool result;
   final ProfileModel? profile;
